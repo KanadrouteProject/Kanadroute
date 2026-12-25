@@ -30,7 +30,7 @@ def _load_plugin(plugin_dir_name: str):
     return cls(manifest)
 
 
-@pytest.mark.parametrize("name", ["workbuddy", "qoder", "codearts", "trae"])
+@pytest.mark.parametrize("name", ["workbuddy", "qodercn", "codearts", "traecn", "apiconnector"])
 async def test_builtin_plugin_contracts(name: str, tmp_path: Path) -> None:
     plugin = _load_plugin(name)
     await verify_plugin_contract(plugin, tmp_path)
@@ -63,12 +63,13 @@ async def test_workbuddy_security_and_error_invariants(tmp_path: Path) -> None:
 
 
 async def test_qoder_cosy_encoding_and_single_attempt_policy(tmp_path: Path) -> None:
-    qd = _load_plugin("qoder")
+    qd = _load_plugin("qodercn")
+    assert qd.manifest.id == "qodercn"
     assert qd.get_refresh_policy().single_attempt is True
     assert qd.get_http_profile().http2 is False
     assert qd.classify_error(http_status=200, body='{"code": 112, "message": "Credits exceeded"}').kind == UpstreamErrorKind.HARD_CREDIT
 
-    acc = AccountContext(id="q1", plugin_id="qoder", region="cn", external_uid="uid1", secrets={"access_token": "at", "machine_id": "mid"})
+    acc = AccountContext(id="q1", plugin_id="qodercn", region="cn", external_uid="uid1", secrets={"access_token": "at", "machine_id": "mid"})
     prep = await qd.prepare_request(acc, CanonicalChatRequest(model="cn/deepseek-v4.1-flash", messages=[{"role": "user", "content": "hi"}]))
     assert prep.headers["Authorization"].startswith("Bearer COSY.")
     assert prep.headers["Cosy-Sigpath"] == "/api/v2/service/pro/sse/agent_chat_generation"
@@ -93,12 +94,13 @@ async def test_codearts_signing_custom_tools_and_session_limit(tmp_path: Path) -
 
 
 async def test_trae_anti_waf_and_wal_fail_closed(tmp_path: Path) -> None:
-    tr = _load_plugin("trae")
+    tr = _load_plugin("traecn")
+    assert tr.manifest.id == "traecn"
     assert tr.requires_unique_device_id() is True
     assert tr.allow_cross_account_failover() is False
 
     acc = AccountContext(
-        id="t1", plugin_id="trae", region="cn", external_uid="u1", device_id="123456789012345",
+        id="t1", plugin_id="traecn", region="cn", external_uid="u1", device_id="123456789012345",
         secrets={"access_token": "jwt", "machine_id": "mid"},
     )
     req = CanonicalChatRequest(
@@ -123,7 +125,7 @@ async def test_trae_anti_waf_and_wal_fail_closed(tmp_path: Path) -> None:
         raise httpx.ConnectError("network drop during claim")
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(_handler)) as client:
-        ctx = DummyKernelContext("trae", tmp_path, tr.get_config_model()(), client, [acc])
+        ctx = DummyKernelContext("traecn", tmp_path, tr.get_config_model()(), client, [acc])
         await tr.on_load(ctx)
         r1 = await tr.execute_action("checkin", acc, {})
         assert r1.status == "ambiguous"

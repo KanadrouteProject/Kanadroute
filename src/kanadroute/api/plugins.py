@@ -216,6 +216,7 @@ async def get_plugin_builtin_page(
         raise HTTPException(status_code=404, detail=f"Builtin page '{page_id}' not found on plugin '{plugin_id}'")
 
     rows = await kernel.account_store.list_accounts(plugin_id=plugin_id)
+    rows = await kernel.account_aliases.overlay_accounts(rows)
     contexts = [r.to_context() for r in rows]
     try:
         payload = await rt.instance.get_builtin_page_data(page_id, contexts)

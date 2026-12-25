@@ -138,6 +138,21 @@ async def _upsert_account_bundle(
         acc.secrets = dict(bundle.secrets)
 
     acc = await store.save(acc)
+    kernel_alias = await kernel.account_aliases.get_alias(
+        plugin_id=plugin_id,
+        account_id=acc.id,
+        external_uid=acc.external_uid,
+    )
+    if kernel_alias:
+        acc.alias = kernel_alias
+        acc = await store.save(acc)
+    elif acc.alias:
+        await kernel.account_aliases.set_alias(
+            plugin_id=plugin_id,
+            account_id=acc.id,
+            alias=acc.alias,
+            external_uid=acc.external_uid,
+        )
 
     # Register secret values for log redaction & clear in-memory cooldowns
     secret_strs = [v for v in bundle.secrets.values() if isinstance(v, str) and len(v) >= 8]
@@ -174,6 +189,7 @@ async def list_accounts(
 ):
     kernel = request.app.state.kernel
     rows = await kernel.account_store.list_accounts(plugin_id=plugin_id, region=region)
+    rows = await kernel.account_aliases.overlay_accounts(rows)
 
     items = [_account_dto(a, kernel) for a in rows]
     if search:
@@ -215,6 +231,7 @@ async def get_account_detail(account_id: str, request: Request, _: User = Depend
     acc = await kernel.account_store.get(account_id)
     if acc is None:
         raise HTTPException(status_code=404, detail="Account not found")
+    acc = await kernel.account_aliases.overlay_account(acc)
     dto = _account_dto(acc, kernel)
     sections = []
     rt = kernel.registry.get(acc.plugin_id)
@@ -251,6 +268,16 @@ async def patch_account(
     acc, _ = await kernel.account_store.mutate(account_id, _apply)
     if acc is None:
         raise HTTPException(status_code=404, detail="Account not found")
+    if body.alias is not None:
+        stored_alias = await kernel.account_aliases.set_alias(
+            plugin_id=acc.plugin_id,
+            account_id=acc.id,
+            alias=body.alias,
+            external_uid=acc.external_uid,
+        )
+        acc.alias = stored_alias
+    else:
+        acc = await kernel.account_aliases.overlay_account(acc)
     await kernel.concurrency.notify()
     if body.enabled is not None:
         try:

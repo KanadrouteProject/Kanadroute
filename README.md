@@ -14,8 +14,9 @@
 - **独立插件模板仓库**：[kanadroute-plugin-template](https://github.com/KanadrouteProject/kanadroute-plugin-template)。文档见 [docs/](docs/README.md)。
 - **内置四大官方插件（Git submodule 链接独立示例仓库）**：
   - `codearts`（华为云码道 `SDK-HMAC-SHA256`、PKCE `SHA-256` + ES256 DPoP、自定义工具桥接、会话上限退避、二阶段签到）
-  - `qoder`（Qoder CN `COSY` 加密签名、严格单次刷新锁防令牌族吊销、多桶配额、每日 10:00 签到）
-  - `trae`（TRAE CN `User-Agent: node` 抗风控、桌面 `tc` 密文导入、ECDSA P-256 `DeviceProof`、Fail-Closed WAL 幂等签到）
+  - `qodercn`（QoderCN `COSY` 加密签名、严格单次刷新锁防令牌族吊销、多桶配额、每日 10:00 签到一次）
+  - `traecn`（TRAECN `User-Agent: node` 抗风控、桌面 `tc` 密文导入、ECDSA P-256 `DeviceProof`、Fail-Closed WAL 幂等签到）
+  - `apiconnector`（标准 OpenAI Chat / OpenAI Responses / Anthropic Messages 转发，回传缓存读写用量）
   - `workbuddy`（CN/Global 双区域、两阶段 OAuth、防 10085 计费头、Prompt Guard、6004 模型冷却、猫咪旅行）
 - **New-API 企业级多用户体系**：Root / Admin / User 三级 RBAC、多 `sk-kr-...` 令牌、微单位配额与兑换码、高密度消费日志、跨模型降级链、Webhook 告警（飞书/企微/Telegram/通用 HMAC）、远程 JSON 插件索引源、Prometheus `/metrics`。
 
@@ -25,9 +26,9 @@
 
 | 主仓库路径 | 独立仓库 |
 | --- | --- |
-| `plugins/qoder` | [KanadrouteProject/kanadroute-plugin-qoder](https://github.com/KanadrouteProject/kanadroute-plugin-qoder) |
+| `plugins/qodercn` | [KanadrouteProject/kanadroute-plugin-qoder](https://github.com/KanadrouteProject/kanadroute-plugin-qoder) |
 | `plugins/codearts` | [KanadrouteProject/kanadroute-plugin-codearts](https://github.com/KanadrouteProject/kanadroute-plugin-codearts) |
-| `plugins/trae` | [KanadrouteProject/kanadroute-plugin-trae](https://github.com/KanadrouteProject/kanadroute-plugin-trae) |
+| `plugins/traecn` | [KanadrouteProject/kanadroute-plugin-trae](https://github.com/KanadrouteProject/kanadroute-plugin-trae) |
 | `plugins/workbuddy` | [KanadrouteProject/kanadroute-plugin-workbuddy](https://github.com/KanadrouteProject/kanadroute-plugin-workbuddy) |
 
 首次克隆请带上 submodule：
@@ -45,7 +46,7 @@ git submodule update --init --recursive
 更新某个官方插件到其远程最新提交：
 
 ```powershell
-git submodule update --remote plugins/qoder
+git submodule update --remote plugins/qodercn
 ```
 
 更多说明见 [plugins/README.md](plugins/README.md) 与 [docs/example-plugins.md](docs/example-plugins.md)。

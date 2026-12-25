@@ -20,6 +20,7 @@ import { Input } from '@/components/ui/input'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { Separator } from '@/components/ui/separator'
+import { Field, FieldLabel } from '@/components/ui/field'
 import { PluginAuthWizard } from '@/components/plugins/PluginAuthWizard'
 import { PluginDetailSections } from '@/components/plugins/PluginDetailSections'
 import { TaskProgressCard } from '@/components/layout/TaskProgressCard'
@@ -46,6 +47,8 @@ export function AdminAccountsPage() {
   const [reauthTarget, setReauthTarget] = useState<AccountDTO | null>(null)
   const [detailAccount, setDetailAccount] = useState<AccountDTO | null>(null)
   const [detailSections, setDetailSections] = useState<DetailSection[]>([])
+  const [aliasDraft, setAliasDraft] = useState('')
+  const [savingAlias, setSavingAlias] = useState(false)
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null)
 
   const load = async () => {
@@ -67,12 +70,14 @@ export function AdminAccountsPage() {
 
   const openDetail = async (acc: AccountDTO) => {
     setDetailAccount(acc)
+    setAliasDraft(acc.alias || '')
     setDetailSections([])
     try {
       const res = await apiFetch<{ account: AccountDTO; detail_sections: DetailSection[] }>(
         `/api/accounts/${acc.id}`,
       )
       setDetailAccount(res.account)
+      setAliasDraft(res.account.alias || '')
       setDetailSections(res.detail_sections)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '读取详情失败')
@@ -376,6 +381,40 @@ export function AdminAccountsPage() {
                   </Button>
                 )}
               </div>
+              <Field>
+                <FieldLabel htmlFor="account-alias">账号别名</FieldLabel>
+                <div className="flex items-center gap-2">
+                  <Input
+                    id="account-alias"
+                    value={aliasDraft}
+                    onChange={(e) => setAliasDraft(e.target.value)}
+                    placeholder="便于识别的备注名称"
+                  />
+                  <Button
+                    size="sm"
+                    disabled={savingAlias}
+                    onClick={async () => {
+                      if (!detailAccount) return
+                      setSavingAlias(true)
+                      try {
+                        const res = await apiFetch<{ account: AccountDTO }>(`/api/accounts/${detailAccount.id}`, {
+                          method: 'PATCH',
+                          body: JSON.stringify({ alias: aliasDraft }),
+                        })
+                        setDetailAccount(res.account)
+                        toast.success('别名已保存')
+                        await load()
+                      } catch (err) {
+                        toast.error(err instanceof Error ? err.message : '保存别名失败')
+                      } finally {
+                        setSavingAlias(false)
+                      }
+                    }}
+                  >
+                    保存别名
+                  </Button>
+                </div>
+              </Field>
               <Separator />
               <PluginDetailSections sections={detailSections} />
               {detailAccount.last_error && (

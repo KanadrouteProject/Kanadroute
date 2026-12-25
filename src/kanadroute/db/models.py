@@ -293,6 +293,25 @@ class AlertWebhook(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class AccountAlias(Base):
+    """Microkernel-owned account aliases that survive plugin uninstall."""
+
+    __tablename__ = "account_aliases"
+    __table_args__ = (
+        UniqueConstraint("plugin_id", "account_id", name="uq_account_alias_plugin_account"),
+        Index("ix_account_aliases_plugin_uid", "plugin_id", "external_uid"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    plugin_id: Mapped[str] = mapped_column(String(64), index=True)
+    account_id: Mapped[str] = mapped_column(String(120), index=True)
+    external_uid: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    alias: Mapped[str] = mapped_column(String(160), default="")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
 class PluginRegistrySource(Base):
     __tablename__ = "plugin_registry_sources"
 

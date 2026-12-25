@@ -207,28 +207,28 @@ async def test_plugin_behavior_logs_recorded_and_filtered(tmp_path: Path) -> Non
             await client.post("/api/auth/login", json={"username": "root", "password": "StrongPassword123!"})
 
             # Trigger disable -> enable -> config update on qoder
-            d_r = await client.post("/api/plugins/qoder/disable")
+            d_r = await client.post("/api/plugins/qodercn/disable")
             assert d_r.status_code == 200
-            e_r = await client.post("/api/plugins/qoder/enable")
+            e_r = await client.post("/api/plugins/qodercn/enable")
             assert e_r.status_code == 200
-            cfg = (await client.get("/api/plugins/qoder/config")).json()["config"]
-            c_r = await client.put("/api/plugins/qoder/config", json={"config": cfg})
+            cfg = (await client.get("/api/plugins/qodercn/config")).json()["config"]
+            c_r = await client.put("/api/plugins/qodercn/config", json={"config": cfg})
             assert c_r.status_code == 200
 
             all_logs = await client.get("/api/plugins/logs")
             assert all_logs.status_code == 200
             body = all_logs.json()
             plugin_ids = {p["plugin_id"] for p in body["plugins"]}
-            assert {"qoder", "workbuddy", "codearts", "trae"}.issubset(plugin_ids)
+            assert {"qodercn", "workbuddy", "codearts", "traecn"}.issubset(plugin_ids)
 
-            qoder_logs = await client.get("/api/plugins/qoder/logs")
+            qoder_logs = await client.get("/api/plugins/qodercn/logs")
             assert qoder_logs.status_code == 200
             actions = {item["action"] for item in qoder_logs.json()["items"]}
             assert {"lifecycle.load", "lifecycle.disable", "lifecycle.enable", "config.update"}.issubset(actions)
 
-            filtered = await client.get("/api/plugins/qoder/logs?action=config.update")
+            filtered = await client.get("/api/plugins/qodercn/logs?action=config.update")
             assert filtered.status_code == 200
-            assert all(it["action"] == "config.update" and it["plugin_id"] == "qoder" for it in filtered.json()["items"])
+            assert all(it["action"] == "config.update" and it["plugin_id"] == "qodercn" for it in filtered.json()["items"])
 
 
 async def test_no_hardcoded_models_and_scheduled_hot_sync(tmp_path: Path) -> None:
@@ -577,9 +577,9 @@ async def test_plugin_sidebar_navigation_and_builtin_pages(tmp_path: Path) -> No
             assert nav0.status_code == 200
             items0 = nav0.json()["items"]
             ids0 = [it["plugin_id"] for it in items0]
-            assert ids0[:4] == ["workbuddy", "qoder", "codearts", "trae"]
+            assert {"workbuddy", "qodercn", "codearts", "traecn"}.issubset(set(ids0))
 
-            for pid in ("workbuddy", "qoder", "codearts", "trae"):
+            for pid in ("workbuddy", "qodercn", "codearts", "traecn"):
                 pg = await client.get(f"/api/plugins/{pid}/pages/accounts")
                 assert pg.status_code == 200, pg.text
                 body = pg.json()

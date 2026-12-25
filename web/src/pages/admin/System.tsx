@@ -23,6 +23,7 @@ import { CodeBlock, CodeBlockContent } from '@/components/ui/code-block'
 import { useAuth } from '@/context/auth'
 import { apiFetch } from '@/lib/api'
 import { formatDateTime } from '@/lib/format'
+import { WallpaperSettingsSheet } from '@/components/layout/WallpaperSettingsSheet'
 import type { ModelSyncStatusDTO } from '@/types'
 
 interface WebhookDTO {
@@ -135,6 +136,7 @@ export function AdminSystemPage() {
       <Tabs defaultValue="general" className="flex flex-col gap-4">
         <TabsList>
           <TabsTrigger value="general">站点与安全</TabsTrigger>
+          <TabsTrigger value="wallpaper">登录壁纸</TabsTrigger>
           <TabsTrigger value="alerts">告警 Webhook ({webhooks.length})</TabsTrigger>
           <TabsTrigger value="audit">审计与诊断</TabsTrigger>
         </TabsList>
@@ -305,6 +307,18 @@ export function AdminSystemPage() {
                 <Button onClick={() => void saveSettings()}>保存同步与全局策略</Button>
               </CardFooter>
             )}
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="wallpaper">
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">登录壁纸</CardTitle>
+              <CardDescription>配置登录页与初始化页壁纸，保存后立即生效。</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <WallpaperSettingsSheet embedded />
+            </CardContent>
           </Card>
         </TabsContent>
 

@@ -12,10 +12,11 @@ git submodule update --init --recursive
 
 | 插件 | 独立仓库 | 说明 |
 | --- | --- | --- |
-| `qoder` | [kanadroute-plugin-qoder](https://github.com/KanadrouteProject/kanadroute-plugin-qoder) | Qoder CN，COSY 签名、严格单次刷新、PAT、多桶额度 |
+| `qodercn` | [kanadroute-plugin-qoder](https://github.com/KanadrouteProject/kanadroute-plugin-qoder) | QoderCN，COSY 签名、严格单次刷新、PAT、多桶额度 |
 | `codearts` | [kanadroute-plugin-codearts](https://github.com/KanadrouteProject/kanadroute-plugin-codearts) | 华为云码道，HMAC 签名、PKCE + DPoP、自定义工具桥接 |
-| `trae` | [kanadroute-plugin-trae](https://github.com/KanadrouteProject/kanadroute-plugin-trae) | TRAE CN，桌面密文导入、设备证明、单号亲和 |
+| `traecn` | [kanadroute-plugin-trae](https://github.com/KanadrouteProject/kanadroute-plugin-trae) | TRAECN，桌面密文导入、设备证明、单号亲和 |
 | `workbuddy` | [kanadroute-plugin-workbuddy](https://github.com/KanadrouteProject/kanadroute-plugin-workbuddy) | CodeBuddy / WorkBuddy 双区域、两阶段 OAuth、提示词防护与阻断词、模型冷却 |
+| `apiconnector` | 主仓库内置 | APIConnector，标准 OpenAI Chat / Responses 与 Anthropic Messages 转发 |
 
 ## 用法
 

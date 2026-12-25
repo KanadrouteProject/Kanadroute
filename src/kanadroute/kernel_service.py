@@ -12,8 +12,9 @@ from sqlalchemy import select
 
 from .config import Settings
 from .db.engine import Database
-from .db.models import ModelRoute, SystemSetting
+from .db.models import ModelRoute, PluginConfig, PluginLog, PluginRecord, SystemSetting
 from .gateway.dispatcher import AuthContext, GatewayDispatcher
+from .kernel.account_aliases import AccountAliasStore
 from .kernel.account_store import JsonAccountStore
 from .kernel.alerts import AlertService
 from .kernel.billing import BillingService
@@ -51,7 +52,9 @@ class KanadrouteKernel:
         self.plugin_logs = PluginLogStore(self.db, self.redactor)
         self.registry = PluginRegistry()
         self.account_store = JsonAccountStore(self.data_dir / "plugins", self.keystore)
+        self.account_aliases = AccountAliasStore(self.db)
         self.pool = AccountPool(self.account_store, self.alerts)
+        self.pool.alias_store = self.account_aliases
         self.concurrency = ConcurrencyManager()
         self.sticky = StickyRouter()
         self.oauth_hub = OAuthHub()
@@ -84,6 +87,7 @@ class KanadrouteKernel:
             sticky=self.sticky,
             billing=self.billing,
             metrics=self.metrics,
+            catalog_lookup=self.fetch_plugin_models,
         )
         self._model_cache: dict[str, list[ModelDescriptor]] = {}
         self._model_sync_lock = asyncio.Lock()
@@ -102,12 +106,77 @@ class KanadrouteKernel:
         if not any(isinstance(f, SecretRedactFilter) for f in root_logger.filters):
             root_logger.addFilter(SecretRedactFilter(self.redactor))
         await self.db.init(self.settings)
+        await self._migrate_qoder_to_qodercn()
+        await self._migrate_plugin_id("trae", "traecn")
         self.scheduler.start()
         await self.plugin_manager.bootstrap()
         await self.configure_model_sync_schedule()
         if bool(await self.get_system_setting("model_sync_on_startup", True)):
             self._startup_sync_task = asyncio.create_task(self._run_startup_model_sync())
         logger.info("Kanadroute kernel started (data_dir=%s)", self.data_dir)
+
+    async def _migrate_qoder_to_qodercn(self) -> None:
+        """Rename legacy builtin plugin id `qoder` to `qodercn` without dropping accounts or aliases."""
+        await self._migrate_plugin_id("qoder", "qodercn")
+
+    async def _migrate_plugin_id(self, old_id: str, new_id: str) -> None:
+        """Rename a legacy builtin plugin id without dropping accounts or aliases."""
+        import shutil
+
+        plugins_data = self.data_dir / "plugins"
+        old_dir = plugins_data / old_id
+        new_dir = plugins_data / new_id
+        if old_dir.is_dir() and not new_dir.exists():
+            shutil.move(str(old_dir), str(new_dir))
+        await self.account_aliases.remap_plugin_id(old_id, new_id)
+        async with self.db.session() as session:
+            rec = await session.get(PluginRecord, old_id)
+            existing_new = await session.get(PluginRecord, new_id)
+            if rec is not None and existing_new is None:
+                session.add(
+                    PluginRecord(
+                        id=new_id,
+                        name=rec.name,
+                        version=rec.version,
+                        source=rec.source,
+                        install_path=rec.install_path,
+                        prev_version=rec.prev_version,
+                        prev_install_path=rec.prev_install_path,
+                        sha256=rec.sha256,
+                        enabled=rec.enabled,
+                        status=rec.status,
+                        error_message=rec.error_message,
+                        manifest_json=dict(rec.manifest_json) if isinstance(rec.manifest_json, dict) else {},
+                    )
+                )
+                await session.flush()
+            cfg = await session.get(PluginConfig, old_id)
+            cfg_new = await session.get(PluginConfig, new_id)
+            if cfg is not None and cfg_new is None:
+                session.add(PluginConfig(plugin_id=new_id, config_json=dict(cfg.config_json or {})))
+                await session.delete(cfg)
+            routes = (await session.execute(select(ModelRoute).where(ModelRoute.plugin_id == old_id))).scalars().all()
+            for route in routes:
+                route.plugin_id = new_id
+            logs = (await session.execute(select(PluginLog).where(PluginLog.plugin_id == old_id))).scalars().all()
+            for log in logs:
+                log.plugin_id = new_id
+            if rec is not None and existing_new is None:
+                await session.delete(rec)
+            await session.commit()
+        # Rewrite plugin_id inside migrated account JSON files.
+        acc_dir = new_dir / "accounts"
+        if acc_dir.is_dir():
+            for path in acc_dir.glob("*.json"):
+                try:
+                    import json
+
+                    raw = json.loads(path.read_text(encoding="utf-8"))
+                    if isinstance(raw, dict) and raw.get("plugin_id") == old_id:
+                        raw["plugin_id"] = new_id
+                        path.write_text(json.dumps(raw, ensure_ascii=False, indent=2), encoding="utf-8")
+                except Exception:
+                    continue
 
     async def _run_startup_model_sync(self) -> None:
         try:

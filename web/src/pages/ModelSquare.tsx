@@ -118,6 +118,9 @@ export function ModelSquarePage() {
                   {m.supports_vision && <Badge variant="secondary">视觉</Badge>}
                   {m.supports_tools && <Badge variant="secondary">工具</Badge>}
                   {m.region !== 'default' && <Badge variant="outline">{m.region.toUpperCase()}</Badge>}
+                  {(m.credit_multiplier ?? m.price_factor) != null && (
+                    <Badge variant="outline">积分 ×{m.credit_multiplier ?? m.price_factor}</Badge>
+                  )}
                 </div>
                 <div className="flex items-center justify-between text-xs text-muted-foreground tabular-nums">
                   <span>上下文 {m.context_window ? formatCompact(m.context_window) : '—'}</span>

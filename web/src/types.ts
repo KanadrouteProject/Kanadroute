@@ -52,6 +52,8 @@ export interface AdminCatalogModelDTO {
   reasoning_efforts: string[]
   is_free_model: boolean
   description: string
+  credit_multiplier?: number | null
+  price_factor?: number | null
   source: 'live' | 'route' | string
 }
 
@@ -382,6 +384,8 @@ export interface ModelItem {
   pricing: Record<string, number>
   group_multiplier: number
   description: string
+  credit_multiplier?: number | null
+  price_factor?: number | null
 }
 
 export interface RequestLogDTO {

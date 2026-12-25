@@ -99,6 +99,8 @@ async def model_square(request: Request, refresh: bool = False, user: User = Dep
                 "pricing": pricing,
                 "group_multiplier": multiplier,
                 "description": m.get("description", ""),
+                "credit_multiplier": m.get("credit_multiplier") or m.get("price_factor"),
+                "price_factor": m.get("price_factor"),
             }
         )
 
@@ -124,6 +126,8 @@ async def model_square(request: Request, refresh: bool = False, user: User = Dep
                 "pricing": {},
                 "group_multiplier": multiplier,
                 "description": m.get("description", ""),
+                "credit_multiplier": m.get("credit_multiplier") or m.get("price_factor"),
+                "price_factor": m.get("price_factor"),
             }
         )
     items.sort(key=lambda x: x["id"])
@@ -169,6 +173,8 @@ async def admin_model_catalog(
                 "reasoning_efforts": m.reasoning_efforts,
                 "is_free_model": m.is_free_model,
                 "description": m.description or "",
+                "credit_multiplier": m.credit_multiplier,
+                "price_factor": m.price_factor,
                 "source": "live",
             }
 
@@ -191,6 +197,8 @@ async def admin_model_catalog(
             "reasoning_efforts": [],
             "is_free_model": r.is_free_model,
             "description": "",
+            "credit_multiplier": None,
+            "price_factor": None,
             "source": "route",
         }
 

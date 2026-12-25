@@ -190,7 +190,12 @@ class AccountPool:
 
     async def load_account_context(self, account_id: str) -> AccountContext | None:
         rec = await self.store.get(account_id)
-        return rec.to_context() if rec is not None else None
+        if rec is None:
+            return None
+        alias_store = getattr(self, "alias_store", None)
+        if alias_store is not None:
+            rec = await alias_store.overlay_account(rec)
+        return rec.to_context()
 
     async def list_account_contexts(
         self,
@@ -202,6 +207,9 @@ class AccountPool:
         records = await self.store.list_accounts(
             plugin_id=plugin_id, region=region, enabled_only=enabled_only
         )
+        alias_store = getattr(self, "alias_store", None)
+        if alias_store is not None:
+            records = await alias_store.overlay_accounts(records)
         return [r.to_context() for r in records]
 
     async def save_secrets(

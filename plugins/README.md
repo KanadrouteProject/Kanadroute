@@ -4,10 +4,11 @@
 
 | 主仓库路径 | 独立仓库 |
 | --- | --- |
-| `plugins/qoder` | https://github.com/KanadrouteProject/kanadroute-plugin-qoder |
+| `plugins/qodercn` | https://github.com/KanadrouteProject/kanadroute-plugin-qoder |
 | `plugins/codearts` | https://github.com/KanadrouteProject/kanadroute-plugin-codearts |
-| `plugins/trae` | https://github.com/KanadrouteProject/kanadroute-plugin-trae |
+| `plugins/traecn` | https://github.com/KanadrouteProject/kanadroute-plugin-trae |
 | `plugins/workbuddy` | https://github.com/KanadrouteProject/kanadroute-plugin-workbuddy |
+| `plugins/apiconnector` | 标准 OpenAI Chat / Responses 与 Anthropic Messages 转发 |
 
 ## 拉取与更新
 

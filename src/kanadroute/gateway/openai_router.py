@@ -29,8 +29,13 @@ def _usage_to_openai(usage: UsageData | None) -> dict[str, Any]:
         "completion_tokens": usage.completion_tokens,
         "total_tokens": usage.total_tokens or (usage.prompt_tokens + usage.completion_tokens),
     }
-    if usage.cached_tokens > 0:
-        data["prompt_tokens_details"] = {"cached_tokens": usage.cached_tokens}
+    if usage.cached_tokens > 0 or usage.cache_creation_tokens > 0:
+        details: dict[str, Any] = {}
+        if usage.cached_tokens > 0:
+            details["cached_tokens"] = usage.cached_tokens
+        if usage.cache_creation_tokens > 0:
+            details["cache_creation_tokens"] = usage.cache_creation_tokens
+        data["prompt_tokens_details"] = details
     if usage.reasoning_tokens > 0:
         data["completion_tokens_details"] = {"reasoning_tokens": usage.reasoning_tokens}
     if usage.credits is not None:

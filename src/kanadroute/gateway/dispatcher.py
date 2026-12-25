@@ -39,6 +39,7 @@ from ..db.models import (
 from ..kernel.billing import BillingService, compute_cost
 from ..kernel.concurrency import ConcurrencyManager, ConcurrencyTicket
 from ..kernel.metrics import MetricsRegistry
+from ..kernel.reasoning import apply_model_caps
 from ..kernel.plugin_registry import PluginRegistry, PluginRuntime
 from ..kernel.pool import AccountPool
 from ..kernel.sticky import StickyRouter
@@ -296,6 +297,7 @@ class GatewayDispatcher:
         sticky: StickyRouter,
         billing: BillingService,
         metrics: MetricsRegistry,
+        catalog_lookup=None,
     ) -> None:
         self.db = db
         self.registry = registry
@@ -304,6 +306,7 @@ class GatewayDispatcher:
         self.sticky = sticky
         self.billing = billing
         self.metrics = metrics
+        self.catalog_lookup = catalog_lookup
 
     async def authenticate_api_request(
         self, request: Request, *, allow_x_api_key: bool = False
@@ -675,6 +678,21 @@ class GatewayDispatcher:
                         stream_iter: AsyncIterator[StreamEvent] | None = None
                         try:
                             prepared_req = req.model_copy(update={"model": target.upstream_model})
+                            descriptor = None
+                            if self.catalog_lookup is not None:
+                                try:
+                                    catalog = await self.catalog_lookup(target.runtime.manifest.id)
+                                    descriptor = next(
+                                        (
+                                            m
+                                            for m in catalog
+                                            if m.id == target.upstream_model or m.id == req.model
+                                        ),
+                                        None,
+                                    )
+                                except Exception:
+                                    descriptor = None
+                            prepared_req = apply_model_caps(prepared_req, descriptor)
                             prepared = await plugin.prepare_request(acc, prepared_req)
                             stream_iter = plugin.stream_chat(acc, prepared)
                             first_ev = await stream_iter.__anext__()

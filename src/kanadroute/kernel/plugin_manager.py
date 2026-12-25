@@ -147,7 +147,7 @@ class PluginManager:
 
     async def _sync_builtin_records(self) -> None:
         if self.builtin_dir.is_dir():
-            for plugin_id in ("qoder", "codearts", "trae", "workbuddy"):
+            for plugin_id in ("qodercn", "codearts", "traecn", "workbuddy", "apiconnector"):
                 plugin_dir = self.builtin_dir / plugin_id
                 if not (plugin_dir / "plugin.toml").is_file():
                     logger.warning(

@@ -117,7 +117,7 @@ async def test_full_gateway_multi_user_hot_upload_lifecycle(tmp_path: Path) -> N
             # 3. Built-in 4 plugins loaded
             plug_list = (await client.get("/api/plugins")).json()["plugins"]
             ids = {p["id"] for p in plug_list}
-            assert {"codearts", "qoder", "trae", "workbuddy"}.issubset(ids)
+            assert {"codearts", "qodercn", "traecn", "workbuddy", "apiconnector"}.issubset(ids)
 
             # 4. Hot-upload template plugin `.zip` (NO restart!)
             up = await client.post(

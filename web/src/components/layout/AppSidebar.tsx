@@ -5,7 +5,6 @@ import {
   BotIcon,
   CreditCardIcon,
   GitBranchIcon,
-  ImageIcon,
   KeyRoundIcon,
   LayersIcon,
   LayoutDashboardIcon,
@@ -48,7 +47,6 @@ import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Spinner } from '@/components/ui/spinner'
 import { SidebarUserMenu } from '@/components/layout/SidebarUserMenu'
-import { WallpaperSettingsSheet } from '@/components/layout/WallpaperSettingsSheet'
 import { PluginGlyph } from '@/components/plugins/PluginGlyph'
 import { useAuth } from '@/context/auth'
 import { useGroups } from '@/context/groups'
@@ -80,7 +78,6 @@ export function AppSidebar() {
   const { groups, loading: groupsLoading, refreshGroups } = useGroups()
   const { items: pluginNavItems } = usePluginNav()
   const transitionNavigate = useTransitionNavigate()
-  const [wpOpen, setWpOpen] = useState(false)
   const [createGroupOpen, setCreateGroupOpen] = useState(false)
   const [creatingGroup, setCreatingGroup] = useState(false)
   const [groupForm, setGroupForm] = useState({
@@ -231,18 +228,6 @@ export function AppSidebar() {
                       </SidebarMenuItem>
                     )
                   })}
-                  <SidebarMenuItem>
-                    <SidebarMenuButton
-                      tooltip="登录壁纸"
-                      onClick={() => setWpOpen(true)}
-                      className="transition-colors duration-150"
-                    >
-                      <ImageIcon />
-                      <span className="transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none group-data-[collapsible=icon]:-translate-x-1.5 group-data-[collapsible=icon]:opacity-0">
-                        登录壁纸
-                      </span>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
                 </SidebarMenu>
               </SidebarGroupContent>
             </SidebarGroup>
@@ -348,7 +333,6 @@ export function AppSidebar() {
       <SidebarRail />
       {isAdmin && (
         <>
-          <WallpaperSettingsSheet open={wpOpen} onOpenChange={setWpOpen} />
           <Sheet open={createGroupOpen} onOpenChange={setCreateGroupOpen}>
             <SheetContent className="flex flex-col">
               <SheetHeader>

@@ -23,7 +23,7 @@ Kanadroute/
 │   ├── kernel/                     # 插件管理器、热装校验器、并发/粘性/调度/计费/告警/Prometheus/Registry
 │   ├── security/                   # keystore、password、session、redact、rbac
 │   └── __main__.py                 # CLI 入口（serve / plugin new|validate|pack）
-├── plugins/                        # 官方内置插件 submodule（codearts / qoder / trae / workbuddy）
+├── plugins/                        # 官方内置插件（codearts / qodercn / traecn / workbuddy / apiconnector）
 ├── web/                            # React 19 + Tailwind v4 + shadcn/ui 前端控制台
 │   ├── components.json             # shadcn/ui 配置（radix-nova / lucide / Tailwind v4）
 │   └── src/
@@ -315,10 +315,11 @@ class MyProviderConfig(BaseModel):
 
 | 插件 | 主仓库目录 | 独立示例仓库 | 可参考的典型模式 |
 | --- | --- | --- | --- |
-| `qoder` | [plugins/qoder](plugins/qoder) | [KanadrouteProject/kanadroute-plugin-qoder](https://github.com/KanadrouteProject/kanadroute-plugin-qoder) | `http2=False`、`Accept-Encoding: identity`、`RefreshPolicy(single_attempt=True)` 严格单次刷新防吊销、PAT 兑换、多桶额度与中文错误码映射 |
+| `qodercn` | [plugins/qodercn](plugins/qodercn) | [KanadrouteProject/kanadroute-plugin-qoder](https://github.com/KanadrouteProject/kanadroute-plugin-qoder) | `http2=False`、`Accept-Encoding: identity`、`RefreshPolicy(single_attempt=True)` 严格单次刷新防吊销、PAT 兑换、多桶额度与中文错误码映射 |
 | `workbuddy` | [plugins/workbuddy](plugins/workbuddy) | [KanadrouteProject/kanadroute-plugin-workbuddy](https://github.com/KanadrouteProject/kanadroute-plugin-workbuddy) | CN/Global 双区域、`cred_generation` CAS、两阶段 OAuth、聊天头剥离 `X-Refresh-Token`、提示词防护与阻断词删除、官方提示词注入、6004 模型冷却解析、`region_filter` 专属动作 |
 | `codearts` | [plugins/codearts](plugins/codearts) | [KanadrouteProject/kanadroute-plugin-codearts](https://github.com/KanadrouteProject/kanadroute-plugin-codearts) | `SDK-HMAC-SHA256` 签名、PKCE(`SHA-256`) + ES256 DPoP、无头手动粘贴回调 URL、自定义工具双向桥接、`SESSION_LIMIT` 退避、二阶段签到 |
-| `trae` | [plugins/trae](plugins/trae) | [KanadrouteProject/kanadroute-plugin-trae](https://github.com/KanadrouteProject/kanadroute-plugin-trae) | `User-Agent: node` 抗风控、桌面密文导入、ECDSA P-256 `DeviceProof`、默认 `single_account_affinity`、唯一 `device_id`、`wal_journal` Fail-Closed 幂等签到 |
+| `traecn` | [plugins/traecn](plugins/traecn) | [KanadrouteProject/kanadroute-plugin-trae](https://github.com/KanadrouteProject/kanadroute-plugin-trae) | `User-Agent: node` 抗风控、桌面密文导入、ECDSA P-256 `DeviceProof`、默认 `single_account_affinity`、唯一 `device_id`、`wal_journal` Fail-Closed 幂等签到 |
+| `apiconnector` | [plugins/apiconnector](plugins/apiconnector) | 主仓库内置 | 标准 OpenAI Chat / OpenAI Responses / Anthropic Messages 转发，回传缓存读取/写入用量 |
 
 主仓库地址：[KanadrouteProject/Kanadroute](https://github.com/KanadrouteProject/Kanadroute)。
 

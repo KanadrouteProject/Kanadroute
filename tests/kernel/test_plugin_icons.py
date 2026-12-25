@@ -37,10 +37,11 @@ def _settings(tmp_path: Path) -> Settings:
 
 def test_builtin_plugins_provide_image_icons() -> None:
     expected = {
-        "qoder": "icon.png",
-        "trae": "icon.png",
+        "qodercn": "icon.png",
+        "traecn": "icon.png",
         "codearts": "icon.svg",
         "workbuddy": "icon.svg",
+        "apiconnector": "icon.svg",
     }
     for plugin_id, filename in expected.items():
         plugin_dir = PLUGINS_ROOT / plugin_id
@@ -64,8 +65,8 @@ def test_resolve_plugin_icon_rejects_path_escape(tmp_path: Path) -> None:
 
 
 def test_pack_includes_plugin_icon(tmp_path: Path) -> None:
-    out = tmp_path / "qoder.zip"
-    pack_plugin_directory(PLUGINS_ROOT / "qoder", out)
+    out = tmp_path / "qodercn.zip"
+    pack_plugin_directory(PLUGINS_ROOT / "qodercn", out)
     import zipfile
 
     with zipfile.ZipFile(out) as zf:
@@ -81,7 +82,7 @@ async def test_plugin_icon_http_and_sidebar_defaults(tmp_path: Path) -> None:
 
             listed = (await client.get("/api/plugins")).json()["plugins"]
             by_id = {item["id"]: item for item in listed}
-            for plugin_id in ("qoder", "trae", "codearts", "workbuddy"):
+            for plugin_id in ("qodercn", "traecn", "codearts", "workbuddy", "apiconnector"):
                 assert by_id[plugin_id]["has_icon_image"] is True
                 assert by_id[plugin_id]["icon_url"]
                 icon_resp = await client.get(f"/api/plugins/{plugin_id}/icon")
@@ -91,7 +92,7 @@ async def test_plugin_icon_http_and_sidebar_defaults(tmp_path: Path) -> None:
 
             nav = (await client.get("/api/plugins/navigation")).json()["items"]
             for item in nav:
-                if item["plugin_id"] in {"qoder", "trae", "codearts", "workbuddy"}:
+                if item["plugin_id"] in {"qodercn", "traecn", "codearts", "workbuddy"}:
                     assert item["has_icon_image"] is True
                     assert item["icon_url"]
                     assert item["icon_url"].startswith(f"/api/plugins/{item['plugin_id']}/icon")

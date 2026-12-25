@@ -42,8 +42,9 @@ import { cn } from '@/lib/utils'
 import type { AuthWallpapersConfig, WallpaperItemDTO } from '@/types'
 
 interface WallpaperSettingsSheetProps {
-  open: boolean
-  onOpenChange: (open: boolean) => void
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  embedded?: boolean
 }
 
 function sourceBadgeLabel(item: WallpaperItemDTO): string {
@@ -53,8 +54,9 @@ function sourceBadgeLabel(item: WallpaperItemDTO): string {
 }
 
 export function WallpaperSettingsSheet({
-  open,
+  open = true,
   onOpenChange,
+  embedded = false,
 }: WallpaperSettingsSheetProps) {
   const { refresh } = useAuth()
   const [config, setConfig] = useState<AuthWallpapersConfig>(DEFAULT_AUTH_WALLPAPERS)
@@ -81,7 +83,7 @@ export function WallpaperSettingsSheet({
   }
 
   useEffect(() => {
-    if (open) {
+    if (open || embedded) {
       void loadConfig()
     }
   }, [open])
@@ -192,17 +194,9 @@ export function WallpaperSettingsSheet({
     }
   }
 
-  return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="flex flex-col">
-        <SheetHeader>
-          <SheetTitle>登录与初始化壁纸</SheetTitle>
-          <SheetDescription>
-            自定义登录页和初始化页左侧壁纸、多图轮换策略与从左到右渐模糊强度。
-          </SheetDescription>
-        </SheetHeader>
-
-        <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 py-4">
+  const body = (
+    <>
+        <div className={embedded ? 'flex flex-col gap-5' : 'flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 py-4'}>
           {loading ? (
             <div className="flex h-40 items-center justify-center">
               <Spinner />
@@ -451,7 +445,7 @@ export function WallpaperSettingsSheet({
           )}
         </div>
 
-        <SheetFooter className="flex-row items-center justify-between gap-2 border-t pt-3">
+        <div className="flex flex-row items-center justify-between gap-2 border-t pt-3">
           <Button
             type="button"
             variant="outline"
@@ -462,15 +456,44 @@ export function WallpaperSettingsSheet({
             恢复默认
           </Button>
           <div className="flex items-center gap-2">
-            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
-              关闭
-            </Button>
+            {!embedded && (
+              <Button type="button" variant="ghost" onClick={() => onOpenChange?.(false)}>
+                关闭
+              </Button>
+            )}
             <Button type="button" disabled={saving || loading} onClick={() => void handleSave()}>
               {saving && <Spinner data-icon="inline-start" />}
               保存配置
             </Button>
           </div>
-        </SheetFooter>
+        </div>
+    </>
+  )
+
+  if (embedded) {
+    return (
+      <div className="flex flex-col gap-4">
+        <div>
+          <h2 className="text-base font-medium">登录与初始化壁纸</h2>
+          <p className="text-sm text-muted-foreground">
+            自定义登录页和初始化页壁纸、多图轮换策略与渐模糊强度。
+          </p>
+        </div>
+        {body}
+      </div>
+    )
+  }
+
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent className="flex flex-col">
+        <SheetHeader>
+          <SheetTitle>登录与初始化壁纸</SheetTitle>
+          <SheetDescription>
+            自定义登录页和初始化页左侧壁纸、多图轮换策略与从左到右渐模糊强度。
+          </SheetDescription>
+        </SheetHeader>
+        {body}
       </SheetContent>
     </Sheet>
   )
