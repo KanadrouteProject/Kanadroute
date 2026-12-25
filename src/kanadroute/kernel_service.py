@@ -14,6 +14,7 @@ from .config import Settings
 from .db.engine import Database
 from .db.models import ModelRoute, SystemSetting
 from .gateway.dispatcher import AuthContext, GatewayDispatcher
+from .kernel.account_store import JsonAccountStore
 from .kernel.alerts import AlertService
 from .kernel.billing import BillingService
 from .kernel.concurrency import ConcurrencyManager
@@ -49,7 +50,8 @@ class KanadrouteKernel:
         self.alerts = AlertService(self.db, self.keystore)
         self.plugin_logs = PluginLogStore(self.db, self.redactor)
         self.registry = PluginRegistry()
-        self.pool = AccountPool(self.db, self.keystore, self.alerts)
+        self.account_store = JsonAccountStore(self.data_dir / "plugins", self.keystore)
+        self.pool = AccountPool(self.account_store, self.alerts)
         self.concurrency = ConcurrencyManager()
         self.sticky = StickyRouter()
         self.oauth_hub = OAuthHub()
@@ -61,10 +63,12 @@ class KanadrouteKernel:
             db=self.db,
             registry=self.registry,
             pool=self.pool,
+            account_store=self.account_store,
             scheduler=self.scheduler,
             redactor=self.redactor,
             alerts=self.alerts,
             builtin_dir=settings.resolved_builtin_plugins_dir(),
+            extra_plugins_dir=settings.resolved_extra_plugins_dir(),
             data_dir=self.data_dir,
             drain_timeout=settings.plugin_drain_timeout,
             pool_change_hook=self.concurrency.notify,

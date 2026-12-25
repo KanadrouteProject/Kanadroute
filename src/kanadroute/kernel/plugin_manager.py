@@ -15,8 +15,9 @@ from pydantic import BaseModel
 from sqlalchemy import delete, select
 
 from ..db.engine import Database
-from ..db.models import Account, ModelRoute, PluginConfig, PluginRecord
+from ..db.models import ModelRoute, PluginConfig, PluginRecord
 from ..security.redact import SecretRedactor
+from .account_store import JsonAccountStore
 from .alerts import AlertService
 from .context_impl import ScopedKernelContext
 from .http_factory import create_http_client
@@ -30,7 +31,7 @@ from .plugin_installer import (
 from .plugin_registry import PluginRegistry, PluginRuntime
 from .pool import AccountPool
 from .scheduler import KernelScheduler
-from .wal_journal import DbWalJournal
+from .wal_journal import FileWalJournal
 
 logger = logging.getLogger(__name__)
 
@@ -44,11 +45,13 @@ class PluginManager:
         db: Database,
         registry: PluginRegistry,
         pool: AccountPool,
+        account_store: JsonAccountStore,
         scheduler: KernelScheduler,
         redactor: SecretRedactor,
         alerts: AlertService,
         builtin_dir: Path,
         data_dir: Path,
+        extra_plugins_dir: Path | None = None,
         drain_timeout: float = 15.0,
         pool_change_hook=None,
         plugin_logs=None,
@@ -57,10 +60,12 @@ class PluginManager:
         self._db = db
         self.registry = registry
         self._pool = pool
+        self._account_store = account_store
         self._scheduler = scheduler
         self._redactor = redactor
         self._alerts = alerts
         self.builtin_dir = builtin_dir
+        self.extra_plugins_dir = extra_plugins_dir
         self.data_dir = data_dir
         self.plugins_data_dir = data_dir / "plugins"
         self.plugins_data_dir.mkdir(parents=True, exist_ok=True)
@@ -128,47 +133,60 @@ class PluginManager:
                         detail={"version": rec.version, "source": rec.source},
                     )
 
+    def _deps_target_dir(self, plugin_id: str, install_dir: Path, source: str) -> Path:
+        if source == "uploaded":
+            return install_dir / ".deps"
+        return self.plugins_data_dir / plugin_id / ".deps"
+
+    def _deps_search_dirs(self, plugin_id: str, install_dir: Path, source: str) -> list[Path]:
+        primary = self._deps_target_dir(plugin_id, install_dir, source)
+        fallback = install_dir / ".deps"
+        if primary == fallback:
+            return [primary]
+        return [primary, fallback]
+
     async def _sync_builtin_records(self) -> None:
-        if not self.builtin_dir.is_dir():
-            return
-        for plugin_id in ("qoder", "codearts", "trae", "workbuddy"):
-            plugin_dir = self.builtin_dir / plugin_id
-            if not (plugin_dir / "plugin.toml").is_file():
-                logger.warning(
-                    "Builtin plugin '%s' is missing from %s. Run: git submodule update --init --recursive",
-                    plugin_id,
-                    plugin_dir,
-                )
-        for child in sorted(self.builtin_dir.iterdir()):
-            manifest_file = child / "plugin.toml"
-            if not child.is_dir() or not manifest_file.is_file():
-                continue
-            try:
-                manifest = PluginManifest.from_toml_file(manifest_file)
-            except Exception as exc:
-                logger.warning("Skipping invalid builtin plugin %s: %s", child.name, exc)
-                continue
-            async with self._db.session() as session:
-                existing = await session.get(PluginRecord, manifest.id)
-                if existing is None:
-                    session.add(
-                        PluginRecord(
-                            id=manifest.id,
-                            name=manifest.name,
-                            version=manifest.version,
-                            source="builtin",
-                            install_path=str(child.resolve()),
-                            enabled=True,
-                            status="active",
-                            manifest_json=manifest.model_dump(mode="json"),
-                        )
+        if self.builtin_dir.is_dir():
+            for plugin_id in ("qoder", "codearts", "trae", "workbuddy"):
+                plugin_dir = self.builtin_dir / plugin_id
+                if not (plugin_dir / "plugin.toml").is_file():
+                    logger.warning(
+                        "Builtin plugin '%s' is missing from %s. Run: git submodule update --init --recursive",
+                        plugin_id,
+                        plugin_dir,
                     )
-                elif existing.source == "builtin":
-                    existing.name = manifest.name
-                    existing.version = manifest.version
-                    existing.install_path = str(child.resolve())
-                    existing.manifest_json = manifest.model_dump(mode="json")
-                await session.commit()
+        scan_dirs = [d for d in (self.builtin_dir, self.extra_plugins_dir) if d is not None and d.is_dir()]
+        for scan_dir in scan_dirs:
+            for child in sorted(scan_dir.iterdir()):
+                manifest_file = child / "plugin.toml"
+                if not child.is_dir() or not manifest_file.is_file():
+                    continue
+                try:
+                    manifest = PluginManifest.from_toml_file(manifest_file)
+                except Exception as exc:
+                    logger.warning("Skipping invalid builtin plugin %s: %s", child.name, exc)
+                    continue
+                async with self._db.session() as session:
+                    existing = await session.get(PluginRecord, manifest.id)
+                    if existing is None:
+                        session.add(
+                            PluginRecord(
+                                id=manifest.id,
+                                name=manifest.name,
+                                version=manifest.version,
+                                source="builtin",
+                                install_path=str(child.resolve()),
+                                enabled=True,
+                                status="active",
+                                manifest_json=manifest.model_dump(mode="json"),
+                            )
+                        )
+                    elif existing.source == "builtin":
+                        existing.name = manifest.name
+                        existing.version = manifest.version
+                        existing.install_path = str(child.resolve())
+                        existing.manifest_json = manifest.model_dump(mode="json")
+                    await session.commit()
 
     async def _set_record_status(
         self, plugin_id: str, status: str, error_message: str | None = None
@@ -181,17 +199,20 @@ class PluginManager:
                 await session.commit()
 
     def _import_plugin_instance(
-        self, install_dir: Path, manifest: PluginManifest
+        self, plugin_id: str, install_dir: Path, manifest: PluginManifest, source: str
     ) -> tuple[ProviderPlugin, list[str], list[str], Path | None]:
         pkg_dir = (install_dir / manifest.python_package_dir).resolve()
-        deps_dir = install_dir / ".deps"
         added_paths: list[str] = []
+        primary_deps_dir: Path | None = None
 
-        if deps_dir.is_dir():
-            dp = str(deps_dir.resolve())
-            if dp not in sys.path:
-                sys.path.insert(0, dp)
-                added_paths.append(dp)
+        for deps_dir in self._deps_search_dirs(plugin_id, install_dir, source):
+            if deps_dir.is_dir():
+                if primary_deps_dir is None:
+                    primary_deps_dir = deps_dir
+                dp = str(deps_dir.resolve())
+                if dp not in sys.path:
+                    sys.path.insert(0, dp)
+                    added_paths.append(dp)
         pp = str(pkg_dir)
         if pp not in sys.path:
             sys.path.insert(0, pp)
@@ -216,7 +237,7 @@ class PluginManager:
             (set(sys.modules.keys()) - before_modules)
             | {k for k in sys.modules if k == top_pkg or k.startswith(f"{top_pkg}.")}
         )
-        return instance, loaded_modules, added_paths, deps_dir if deps_dir.is_dir() else None
+        return instance, loaded_modules, added_paths, primary_deps_dir
 
     async def _load_config_for(self, plugin_id: str, config_model: type[BaseModel]) -> BaseModel:
         async with self._db.session() as session:
@@ -240,7 +261,10 @@ class PluginManager:
             raise PluginInstallError(f"Plugin '{plugin_id}' not found")
         install_dir = Path(rec.install_path)
         manifest = PluginManifest.from_toml_file(install_dir / "plugin.toml")
-        missing = find_missing_dependencies(manifest.dependencies, extra_paths=[install_dir / ".deps"])
+        missing = find_missing_dependencies(
+            manifest.dependencies,
+            extra_paths=self._deps_search_dirs(plugin_id, install_dir, rec.source),
+        )
         if missing:
             raise PluginInstallError(
                 "缺少依赖：" + "、".join(missing) + "。请在插件中心安装依赖后再加载。"
@@ -250,13 +274,15 @@ class PluginManager:
             await self._unload_plugin_locked(plugin_id)
 
         instance, mod_names, added_paths, deps_dir = self._import_plugin_instance(
-            install_dir, manifest
+            plugin_id, install_dir, manifest, rec.source
         )
         cfg = await self._load_config_for(plugin_id, instance.get_config_model())
         http_client = create_http_client(instance.get_http_profile())
 
         plugin_data_dir = self.plugins_data_dir / plugin_id / "state"
         plugin_data_dir.mkdir(parents=True, exist_ok=True)
+        accounts_dir = self._account_store.plugin_accounts_dir(plugin_id)
+        accounts_dir.mkdir(parents=True, exist_ok=True)
 
         runtime = PluginRuntime(
             manifest=manifest,
@@ -272,10 +298,11 @@ class PluginManager:
         ctx = ScopedKernelContext(
             plugin_id=plugin_id,
             data_dir=plugin_data_dir,
+            accounts_dir=accounts_dir,
             http_client=http_client,
             config_getter=lambda rt=runtime: rt.config,
             pool=self._pool,
-            wal_journal=DbWalJournal(self._db, plugin_id),
+            wal_journal=FileWalJournal(self.plugins_data_dir, plugin_id),
             redactor=self._redactor,
             alerts=self._alerts,
             pool_change_hook=self._pool_change_hook,
@@ -542,15 +569,19 @@ class PluginManager:
             await self._unload_plugin_locked(plugin_id)
 
             async with self._db.session() as session:
-                if delete_accounts:
-                    await session.execute(delete(Account).where(Account.plugin_id == plugin_id))
                 await session.execute(delete(ModelRoute).where(ModelRoute.plugin_id == plugin_id))
                 await session.execute(delete(PluginRecord).where(PluginRecord.id == plugin_id))
                 await session.commit()
 
             plugin_dir = self.plugins_data_dir / plugin_id
-            if plugin_dir.is_dir():
-                shutil.rmtree(plugin_dir, ignore_errors=True)
+            if delete_accounts:
+                await self._account_store.delete_plugin_accounts(plugin_id)
+                if plugin_dir.is_dir():
+                    shutil.rmtree(plugin_dir, ignore_errors=True)
+            else:
+                versions_dir = plugin_dir / "versions"
+                if versions_dir.is_dir():
+                    shutil.rmtree(versions_dir, ignore_errors=True)
             await self._log(
                 plugin_id,
                 "lifecycle.uninstall",
@@ -579,7 +610,10 @@ class PluginManager:
             except Exception:
                 pass
         try:
-            missing = find_missing_dependencies(dependencies, extra_paths=[install_dir / ".deps"])
+            missing = find_missing_dependencies(
+                dependencies,
+                extra_paths=self._deps_search_dirs(rec.id, install_dir, rec.source),
+            )
         except PluginInstallError:
             missing = list(dependencies)
         readme_path = next(
@@ -614,7 +648,7 @@ class PluginManager:
         installed = await asyncio.to_thread(
             install_missing_dependencies,
             manifest.dependencies,
-            install_dir / ".deps",
+            self._deps_target_dir(plugin_id, install_dir, rec.source),
         )
         loaded = False
         if rec.enabled:

@@ -1,31 +1,61 @@
+# syntax=docker/dockerfile:1.7
+
+ARG UV_VERSION=0.11
+ARG PNPM_VERSION=11
+
+# Stage 0: Official uv binary (multi-arch)
+FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv-bin
+
 # Stage 1: Build strict shadcn/ui React frontend
 FROM node:24-slim AS web-builder
+ARG PNPM_VERSION=11
 WORKDIR /web
-RUN corepack enable
-COPY web/package.json web/pnpm-lock.yaml* web/pnpm-workspace.yaml ./
-RUN pnpm install --frozen-lockfile || pnpm install
+ENV PNPM_HOME=/pnpm \
+    PATH="/pnpm:$PATH"
+RUN npm install -g "pnpm@${PNPM_VERSION}"
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
+RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
+    pnpm install --frozen-lockfile
 COPY web/ ./
 RUN pnpm run build
 
 # Stage 2: Python 3.12 + uv runtime
-FROM python:3.12-slim-bookworm
+FROM python:3.12-slim-bookworm AS runtime
 WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    PATH="/app/.venv/bin:$PATH" \
+    UV_LINK_MODE=copy \
+    UV_COMPILE_BYTECODE=1 \
+    UV_CACHE_DIR=/app/data/.cache/uv \
     KANADROUTE_HOST=0.0.0.0 \
     KANADROUTE_PORT=8000 \
-    KANADROUTE_DATA_DIR=/app/data
+    KANADROUTE_DATA_DIR=/app/data \
+    KANADROUTE_BUILTIN_PLUGINS_DIR=/app/plugins \
+    KANADROUTE_WEB_DIST_DIR=/app/web/dist
 
-RUN pip install --no-cache-dir uv
-COPY pyproject.toml uv.lock* ./
+COPY --from=uv-bin /uv /uvx /usr/local/bin/
+
+# Layer 1: third-party Python dependencies (cached unless pyproject.toml or uv.lock changes)
+COPY pyproject.toml uv.lock ./
+COPY packages/kanadroute-sdk/pyproject.toml ./packages/kanadroute-sdk/pyproject.toml
+RUN --mount=type=cache,target=/root/.cache/uv \
+    UV_CACHE_DIR=/root/.cache/uv uv sync --frozen --no-dev --no-install-workspace
+
+# Layer 2: workspace packages, built-in plugins, and prebuilt web console
 COPY packages/ ./packages/
 COPY src/ ./src/
 COPY plugins/ ./plugins/
 COPY --from=web-builder /web/dist ./web/dist
-
-RUN uv sync --no-dev
+RUN --mount=type=cache,target=/root/.cache/uv \
+    UV_CACHE_DIR=/root/.cache/uv uv sync --frozen --no-dev \
+    && mkdir -p /app/data
 
 VOLUME ["/app/data"]
 EXPOSE 8000
 
-CMD ["uv", "run", "--no-sync", "kanadroute", "serve"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD ["python", "-c", "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\"KANADROUTE_PORT\", \"8000\")}/healthz', timeout=3)"]
+
+ENTRYPOINT ["kanadroute"]
+CMD ["serve"]

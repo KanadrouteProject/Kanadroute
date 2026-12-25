@@ -1,18 +1,57 @@
 services:
   kanadroute:
-    build: .
+    image: ${KANADROUTE_IMAGE:-ghcr.io/kanadrouteproject/kanadroute:latest}
     container_name: kanadroute
     restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
     ports:
-      - "8000:8000"
+      - "${KANADROUTE_BIND_PORT:-8000}:8000"
+    env_file:
+      - path: .env
+        required: false
     environment:
+      TZ: "${TZ:-Asia/Shanghai}"
       KANADROUTE_HOST: "0.0.0.0"
       KANADROUTE_PORT: "8000"
       KANADROUTE_DATA_DIR: "/app/data"
-      KANADROUTE_ALLOW_UV_INSTALL: "true"
-      KANADROUTE_METRICS_PUBLIC: "false"
-      # Optional: pre-seed root account on first startup
+      KANADROUTE_ALLOW_UV_INSTALL: "${KANADROUTE_ALLOW_UV_INSTALL:-true}"
+      KANADROUTE_METRICS_PUBLIC: "${KANADROUTE_METRICS_PUBLIC:-false}"
+      KANADROUTE_LOG_LEVEL: "${KANADROUTE_LOG_LEVEL:-INFO}"
+      # 将 uv 缓存放到持久化卷中，避免升级容器后重复下载插件依赖
+      UV_CACHE_DIR: "/app/data/.cache/uv"
+      # 可选：国内服务器可设置 PyPI 镜像加速插件依赖安装
+      # UV_INDEX_URL: "https://pypi.tuna.tsinghua.edu.cn/simple"
+      # 可选：扫描宿主机挂载的未打包自定义插件目录（搭配下方只读挂载使用）
+      # KANADROUTE_EXTRA_PLUGINS_DIR: "/app/custom-plugins"
+      # 可选：首次启动预置 Root 账号（不填则通过 WebUI 初始化向导创建）
       # KANADROUTE_ROOT_USERNAME: "admin"
       # KANADROUTE_ROOT_PASSWORD: "change-me-strong-password"
+      # 可选：高并发场景切换至 PostgreSQL
+      # KANADROUTE_DATABASE_URL: "postgresql+asyncpg://user:pass@postgres:5432/kanadroute"
     volumes:
+      # 只需持久化 /app/data：包含 SQLite、主密钥、上传插件及隔离 .deps、
+      # 内置/扩展插件运行时 .deps、插件独立 JSON 账号与 WAL、壁纸和 uv 缓存。
+      # 请勿挂载宿主机 .venv 或 pyproject.toml，否则会覆盖镜像内核心运行时并导致升级故障！
       - ./data:/app/data
+      # 可选：直接挂载未打包的自定义插件目录（需同步开启 KANADROUTE_EXTRA_PLUGINS_DIR）
+      # - ./custom-plugins:/app/custom-plugins:ro
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\"KANADROUTE_PORT\", \"8000\")}/healthz', timeout=3)",
+        ]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

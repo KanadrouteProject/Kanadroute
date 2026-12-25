@@ -7,27 +7,27 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from kanadroute_sdk import AccountContext
+from kanadroute_sdk import AccountContext, WalJournalClient
 from pydantic import BaseModel
 
 from ..security.redact import SecretRedactor
 from .alerts import AlertService
 from .pool import AccountPool
-from .wal_journal import DbWalJournal
 
 
 class ScopedKernelContext:
-    """Concrete KernelContext bound to a single plugin instance."""
+    """Concrete KernelContext bound to a single plugin instance (zero DB access)."""
 
     def __init__(
         self,
         *,
         plugin_id: str,
         data_dir: Path,
+        accounts_dir: Path,
         http_client: httpx.AsyncClient,
         config_getter,
         pool: AccountPool,
-        wal_journal: DbWalJournal,
+        wal_journal: WalJournalClient,
         redactor: SecretRedactor,
         alerts: AlertService,
         pool_change_hook=None,
@@ -35,6 +35,7 @@ class ScopedKernelContext:
     ) -> None:
         self.plugin_id = plugin_id
         self.data_dir = data_dir
+        self.accounts_dir = accounts_dir
         self.http_client = http_client
         self.wal_journal = wal_journal
         self.logger = logging.getLogger(f"kanadroute.plugin.{plugin_id}")

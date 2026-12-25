@@ -21,6 +21,8 @@ Kanadroute 微内核提供声明式 **Builtin Page Kit**，让插件开发者**�
 
 插件热加载 / 启用 / 停用 / 卸载 / 账号增删改时，侧边栏导航和账号计数徽标会自动同步更新。
 
+> **存储隔离说明**：每个账号独立保存为 `data/plugins/<plugin_id>/accounts/<account_id>.json`（密钥加密写入 `secrets_encrypted`），不会存入微内核 SQLite 数据库；`kanadroute-sdk` 也不暴露任何数据库入口点。
+
 ---
 
 ## 2. `BuiltinPageSpec` 字段参考

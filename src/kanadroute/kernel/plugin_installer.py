@@ -168,9 +168,11 @@ def _has_native_files(root: Path) -> bool:
 
 def _run_subprocess_preflight(plugin_root: Path, manifest: PluginManifest, deps_dir: Path | None) -> str:
     """Import and validate the plugin in an isolated Python subprocess before touching main runtime."""
-    sdk_dir = str(Path(__file__).resolve().parents[3] / "packages" / "kanadroute-sdk" / "src")
+    sdk_dir = Path(__file__).resolve().parents[3] / "packages" / "kanadroute-sdk" / "src"
     pkg_dir = str((plugin_root / manifest.python_package_dir).resolve())
-    extra_paths = [pkg_dir, sdk_dir]
+    extra_paths = [pkg_dir]
+    if sdk_dir.is_dir():
+        extra_paths.append(str(sdk_dir))
     if deps_dir and deps_dir.is_dir():
         extra_paths.insert(0, str(deps_dir.resolve()))
 

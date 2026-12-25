@@ -37,7 +37,9 @@ my-provider/
    - `fetch_models(self, account, *, region="default", force=False)` 必须通过 `self.ctx.http_client` **动态从上游拉取实时模型列表**。
    - 当 `account is None` 或上游无返回时**必须返回 `[]`**，禁止写死静态回退模型清单。
    - （模板仅在绑定 `mock://local` 演示账号后返回 `my-provider/demo-chat` 用于本地联调。）
-2. **安全与脱敏**：
+2. **数据隔离、安全与脱敏（无数据库入口点）**：
+   - 插件账号**不存储在微内核数据库中**，而是每个账号一个独立 JSON 文件位于 `data/plugins/<plugin_id>/accounts/<account_id>.json`（敏感字段经 AES-256-GCM 加密写入 `secrets_encrypted`）；签到 WAL 位于 `data/plugins/<plugin_id>/wal/<account_id>/<biz_date>.json`。
+   - `kanadroute-sdk` **不提供任何数据库访问入口**，插件一律通过 `ctx.accounts_dir`、`ctx.data_dir`、`ctx.get_accounts()`、`ctx.save_account_secrets()`、`ctx.wal_journal` 读写数据。
    - 任何新获取的 Token / Key / AK / SK 应通过 `ctx.save_account_secrets(..., increment_generation=True)` 加密保存，并调用 `ctx.register_secrets_for_redaction([...])` 注册脱敏。
    - 标记重登锁定时**必须**传入 `expected_generation=account.cred_generation`，防止并发刷新竞态误锁新凭证。
    - 禁止在聊天热路径创建独立 `httpx.AsyncClient`，统一复用 `self.ctx.http_client`。

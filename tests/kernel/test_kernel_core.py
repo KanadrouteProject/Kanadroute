@@ -221,15 +221,20 @@ async def test_pool_cas_reauth_and_free_whitelist(tmp_path: Path) -> None:
     app = create_app(_make_settings(tmp_path))
     async with app.router.lifespan_context(app):
         kernel = app.state.kernel
-        from kanadroute.db.models import Account, AccountSecret
+        from kanadroute.kernel.account_store import StoredAccount
 
-        async with kernel.db.session() as session:
-            acc = Account(plugin_id="workbuddy", region="cn", alias="wb1", cred_generation=2)
-            session.add(acc)
-            await session.flush()
-            session.add(AccountSecret(account_id=acc.id, ciphertext=kernel.keystore.encrypt_json({"access_token": "a"})))
-            await session.commit()
-            aid = acc.id
+        acc = await kernel.account_store.save(
+            StoredAccount(
+                plugin_id="workbuddy",
+                region="cn",
+                alias="wb1",
+                cred_generation=2,
+                secrets={"access_token": "a"},
+            )
+        )
+        aid = acc.id
+        acc_file = kernel.account_store.account_file_path("workbuddy", aid)
+        assert acc_file.is_file()
 
         # Stale generation 1 cannot lock generation 2!
         locked = await kernel.pool.lock_for_reauth(aid, code="12153", reason="late", expected_generation=1)

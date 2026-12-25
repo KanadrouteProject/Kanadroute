@@ -71,6 +71,23 @@ uv run kanadroute serve --port 8000
 
 访问 `http://127.0.0.1:8000` 完成首次 Root 初始化即可开始使用。
 
+## Docker Compose 部署（GHCR）
+
+默认 [docker-compose.yml](docker-compose.yml) 直接指向 GHCR 多架构镜像 `ghcr.io/kanadrouteproject/kanadroute:latest`（无需映射 `.venv` 或 `pyproject.toml`，所有状态与插件隔离依赖 `.deps` 均持久化在 `./data`）：
+
+```bash
+docker compose pull
+docker compose up -d
+```
+
+本地源码构建可叠加 [docker-compose.build.yml](docker-compose.build.yml)：
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+```
+
+详细说明、目录结构、Nginx SSE 反代与生产加固建议见 [docs/deployment.md](docs/deployment.md)。
+
 ## 常用 CLI
 
 ```powershell

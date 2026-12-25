@@ -11,7 +11,7 @@ from kanadroute_sdk import BuiltinPagePayload, PluginManifest
 from pydantic import BaseModel
 from sqlalchemy import func, select
 
-from ..db.models import Account, AuditLog, PluginConfig, PluginRecord, PluginRegistrySource, User
+from ..db.models import AuditLog, PluginConfig, PluginRecord, PluginRegistrySource, User
 from ..kernel.plugin_icons import icon_media_type, plugin_icon_fields, resolve_plugin_icon_file
 from ..kernel.plugin_installer import PluginInstallError
 from ..security.rbac import require_admin, require_root
@@ -34,12 +34,8 @@ async def list_plugins(request: Request, _: User = Depends(require_admin)):
         records = (
             await session.execute(select(PluginRecord).order_by(PluginRecord.source.asc(), PluginRecord.id.asc()))
         ).scalars().all()
-        counts_rows = (
-            await session.execute(
-                select(Account.plugin_id, func.count(Account.id)).group_by(Account.plugin_id)
-            )
-        ).all()
-        counts = {pid: cnt for pid, cnt in counts_rows}
+    counts_map = await kernel.account_store.counts_by_plugin()
+    counts = {pid: info["total"] for pid, info in counts_map.items()}
 
     items: list[dict[str, Any]] = []
     for rec in records:
@@ -88,14 +84,9 @@ async def list_plugins(request: Request, _: User = Depends(require_admin)):
 async def get_plugin_navigation(request: Request, _: User = Depends(require_admin)):
     """Return sidebar navigation entries declared by active plugins via `builtin_pages`."""
     kernel = request.app.state.kernel
-    async with kernel.db.session() as session:
-        rows = (await session.execute(select(Account.plugin_id, Account.reauth_required))).all()
-    counts: dict[str, int] = {}
-    reauth_counts: dict[str, int] = {}
-    for pid, reauth in rows:
-        counts[pid] = counts.get(pid, 0) + 1
-        if reauth:
-            reauth_counts[pid] = reauth_counts.get(pid, 0) + 1
+    counts_map = await kernel.account_store.counts_by_plugin()
+    counts = {pid: info["total"] for pid, info in counts_map.items()}
+    reauth_counts = {pid: info["reauth_required"] for pid, info in counts_map.items()}
 
     items: list[dict[str, Any]] = []
     for rt in kernel.registry.active():
@@ -224,16 +215,8 @@ async def get_plugin_builtin_page(
     if page_spec is None:
         raise HTTPException(status_code=404, detail=f"Builtin page '{page_id}' not found on plugin '{plugin_id}'")
 
-    async with kernel.db.session() as session:
-        rows = (
-            await session.execute(
-                select(Account)
-                .where(Account.plugin_id == plugin_id)
-                .order_by(Account.created_at.asc())
-            )
-        ).scalars().all()
-
-    contexts = await kernel.pool.list_account_contexts(plugin_id)
+    rows = await kernel.account_store.list_accounts(plugin_id=plugin_id)
+    contexts = [r.to_context() for r in rows]
     try:
         payload = await rt.instance.get_builtin_page_data(page_id, contexts)
         if not isinstance(payload, BuiltinPagePayload):

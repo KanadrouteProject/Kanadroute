@@ -11,5 +11,6 @@
 | [plugin-template.md](plugin-template.md) | 如何获取并使用独立插件模板仓库 |
 | [plugin-icons.md](plugin-icons.md) | 插件自带图标与侧边栏展示 |
 | [example-plugins.md](example-plugins.md) | 官方示例插件 submodule、独立仓库与用法 |
+| [deployment.md](deployment.md) | GHCR 多架构镜像、Docker Compose 部署与生产加固 |
 
 协作与工程规范仍以仓库根目录 [AGENT.md](../AGENT.md) 为准。

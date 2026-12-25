@@ -1,0 +1,7 @@
+# 本地源码构建覆盖配置：
+# docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+services:
+  kanadroute:
+    build:
+      context: .
+      dockerfile: Dockerfile

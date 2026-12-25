@@ -50,6 +50,7 @@ Kanadroute/
    - 单账号固定路由：`/v1/a/{plugin_id}/{account_id}/*`
 4. **关键工程约定**：
    - 配额记账使用微单位：`1 USD = 1_000_000 micro`。
+   - **插件账号与 WAL 文件隔离存储（严禁入库）**：微内核数据库仅保存平台级数据（用户、分组、令牌、账单、日志、路由、插件清单等）；每个插件的账号以**独立 JSON 文件**存于 `data/plugins/<plugin_id>/accounts/<account_id>.json`（凭证经 AES-256-GCM 加密写入 `secrets_encrypted`），签到写前日志存于 `data/plugins/<plugin_id>/wal/<account_id>/<biz_date>.json`。`kanadroute-sdk` 不暴露任何数据库入口点，插件一律通过 `KernelContext`（`ctx.accounts_dir`、`ctx.data_dir`、`ctx.get_accounts()`、`ctx.wal_journal` 等）访问数据。
    - HTTPX 依赖保持 `httpx[http2]>=0.27.2`（`codearts`、`trae`、`workbuddy` 启用了 HTTP/2）。
    - `pytest` 配置使用 `asyncio_mode = "auto"` 与 `asyncio_default_fixture_loop_scope = "function"`。
    - **不再保留任何旧版仓库迁移逻辑**：不要重新引入 `migration/` 目录或 `migrate` 子命令。

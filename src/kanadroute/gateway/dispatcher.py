@@ -29,7 +29,6 @@ from sqlalchemy import select
 
 from ..db.engine import Database
 from ..db.models import (
-    Account,
     ApiToken,
     ModelFallbackChain,
     ModelRoute,
@@ -796,18 +795,14 @@ class GatewayDispatcher:
     async def _resolve_pinned_target(
         self, plugin_id: str | None, account_id: str, model_id: str
     ) -> tuple[list[RouteTarget], str] | JSONResponse:
-        async with self.db.session() as session:
-            acc = await session.get(Account, account_id)
-            if acc is None:
-                # Try matching external_uid (for /v1/a/{uid}/* compatibility)
-                stmt = select(Account).where(Account.external_uid == account_id)
-                if plugin_id:
-                    stmt = stmt.where(Account.plugin_id == plugin_id)
-                acc = (await session.execute(stmt)).scalar_one_or_none()
-            if acc is None:
-                return error_response(404, f"Account '{account_id}' not found", error_type="not_found_error")
-            if plugin_id and acc.plugin_id != plugin_id:
-                return error_response(404, "Account does not belong to specified plugin", error_type="not_found_error")
+        acc = await self.pool.store.get(account_id, plugin_id=plugin_id)
+        if acc is None:
+            # Try matching external_uid (for /v1/a/{uid}/* compatibility)
+            acc = await self.pool.store.find_by_external_uid(plugin_id, account_id)
+        if acc is None:
+            return error_response(404, f"Account '{account_id}' not found", error_type="not_found_error")
+        if plugin_id and acc.plugin_id != plugin_id:
+            return error_response(404, "Account does not belong to specified plugin", error_type="not_found_error")
 
         rt = self.registry.get(acc.plugin_id)
         if rt is None or rt.status != "active":

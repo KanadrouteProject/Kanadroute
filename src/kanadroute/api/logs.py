@@ -9,7 +9,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import desc, func, select
 
-from ..db.models import Account, PluginRecord, RequestLog, User
+from ..db.models import PluginRecord, RequestLog, User
 from ..security.rbac import require_user
 
 router = APIRouter(prefix="/api", tags=["logs-stats"])
@@ -35,21 +35,16 @@ async def dashboard_overview(
         healthy_accounts = 0
         active_plugins = 0
         if is_admin:
-            total_accounts = (await session.execute(select(func.count(Account.id)))).scalar() or 0
-            healthy_accounts = (
-                await session.execute(
-                    select(func.count(Account.id)).where(
-                        Account.enabled.is_(True),
-                        Account.manual_disabled.is_(False),
-                        Account.reauth_required.is_(False),
-                    )
-                )
-            ).scalar() or 0
             active_plugins = (
                 await session.execute(
                     select(func.count(PluginRecord.id)).where(PluginRecord.enabled.is_(True))
                 )
             ).scalar() or 0
+
+    if is_admin:
+        counts_map = await kernel.account_store.counts_by_plugin()
+        total_accounts = sum(info["total"] for info in counts_map.values())
+        healthy_accounts = sum(info["healthy"] for info in counts_map.values())
 
     req_count = len(rows)
     ok_count = sum(1 for r in rows if 200 <= r.status_code < 400)

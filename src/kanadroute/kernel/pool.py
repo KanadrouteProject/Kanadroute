@@ -17,11 +17,8 @@ from kanadroute_sdk import (
     UpstreamError,
     UpstreamErrorKind,
 )
-from sqlalchemy import select
 
-from ..db.engine import Database
-from ..db.models import Account, AccountSecret
-from ..security.keystore import Keystore
+from .account_store import JsonAccountStore, StoredAccount
 from .alerts import AlertService
 from .sticky import fnv1a_32
 
@@ -159,12 +156,10 @@ class AccountPool:
 
     def __init__(
         self,
-        db: Database,
-        keystore: Keystore,
+        store: JsonAccountStore,
         alerts: AlertService | None = None,
     ) -> None:
-        self._db = db
-        self._keystore = keystore
+        self.store = store
         self._alerts = alerts
         self._runtime: dict[str, AccountRuntime] = {}
         self._rr_cursor: dict[str, int] = {}
@@ -194,29 +189,8 @@ class AccountPool:
         self._runtime.pop(account_id, None)
 
     async def load_account_context(self, account_id: str) -> AccountContext | None:
-        async with self._db.session() as session:
-            acc = await session.get(Account, account_id)
-            if acc is None:
-                return None
-            sec = await session.get(AccountSecret, account_id)
-            secrets = self._keystore.decrypt_json(sec.ciphertext) if sec else {}
-            return AccountContext(
-                id=acc.id,
-                plugin_id=acc.plugin_id,
-                external_uid=acc.external_uid,
-                region=acc.region,
-                alias=acc.alias,
-                kind=acc.kind,
-                device_id=acc.device_id,
-                email=acc.email,
-                enabled=acc.enabled,
-                checkin_enabled=acc.checkin_enabled,
-                reauth_required=acc.reauth_required,
-                cred_generation=acc.cred_generation,
-                concurrency_limit=acc.concurrency_limit,
-                secrets=secrets,
-                state=dict(acc.state_json) if isinstance(acc.state_json, dict) else {},
-            )
+        rec = await self.store.get(account_id)
+        return rec.to_context() if rec is not None else None
 
     async def list_account_contexts(
         self,
@@ -225,43 +199,10 @@ class AccountPool:
         region: str | None = None,
         enabled_only: bool = False,
     ) -> list[AccountContext]:
-        async with self._db.session() as session:
-            stmt = select(Account).where(Account.plugin_id == plugin_id)
-            if region:
-                stmt = stmt.where(Account.region == region)
-            if enabled_only:
-                stmt = stmt.where(Account.enabled.is_(True))
-            stmt = stmt.order_by(Account.created_at.asc())
-            accounts = (await session.execute(stmt)).scalars().all()
-            if not accounts:
-                return []
-            ids = [a.id for a in accounts]
-            sec_rows = (
-                await session.execute(
-                    select(AccountSecret).where(AccountSecret.account_id.in_(ids))
-                )
-            ).scalars().all()
-            sec_map = {s.account_id: self._keystore.decrypt_json(s.ciphertext) for s in sec_rows}
-            return [
-                AccountContext(
-                    id=a.id,
-                    plugin_id=a.plugin_id,
-                    external_uid=a.external_uid,
-                    region=a.region,
-                    alias=a.alias,
-                    kind=a.kind,
-                    device_id=a.device_id,
-                    email=a.email,
-                    enabled=a.enabled,
-                    checkin_enabled=a.checkin_enabled,
-                    reauth_required=a.reauth_required,
-                    cred_generation=a.cred_generation,
-                    concurrency_limit=a.concurrency_limit,
-                    secrets=sec_map.get(a.id, {}),
-                    state=dict(a.state_json) if isinstance(a.state_json, dict) else {},
-                )
-                for a in accounts
-            ]
+        records = await self.store.list_accounts(
+            plugin_id=plugin_id, region=region, enabled_only=enabled_only
+        )
+        return [r.to_context() for r in records]
 
     async def save_secrets(
         self,
@@ -274,16 +215,8 @@ class AccountPool:
         increment_generation: bool = True,
         clear_reauth: bool = False,
     ) -> None:
-        encrypted = self._keystore.encrypt_json(secrets)
-        async with self._db.session() as session:
-            acc = await session.get(Account, account_id)
-            if acc is None:
-                return
-            sec = await session.get(AccountSecret, account_id)
-            if sec is None:
-                session.add(AccountSecret(account_id=account_id, ciphertext=encrypted))
-            else:
-                sec.ciphertext = encrypted
+        def _apply(acc: StoredAccount) -> None:
+            acc.secrets = dict(secrets)
             if increment_generation:
                 acc.cred_generation += 1
             if clear_reauth:
@@ -300,8 +233,9 @@ class AccountPool:
                 merged = dict(acc.state_json) if isinstance(acc.state_json, dict) else {}
                 merged.update(state_patch)
                 acc.state_json = merged
-            await session.commit()
-        if clear_reauth:
+
+        updated, _ = await self.store.mutate(account_id, _apply)
+        if updated is not None and clear_reauth:
             rt = self._runtime.get(account_id)
             if rt:
                 rt.breaker_until = 0.0
@@ -311,19 +245,17 @@ class AccountPool:
                 rt.last_error = None
 
     async def update_state(self, account_id: str, patch: dict[str, Any]) -> None:
-        async with self._db.session() as session:
-            acc = await session.get(Account, account_id)
-            if acc is None:
-                return
+        def _apply(acc: StoredAccount) -> None:
             merged = dict(acc.state_json) if isinstance(acc.state_json, dict) else {}
             merged.update(patch)
             acc.state_json = merged
-            if "credits_remaining" in patch and isinstance(patch["credits_remaining"], (int, float)):
-                rt = self.runtime_for(acc.id, acc.plugin_id, acc.region)
-                rt.credits = float(patch["credits_remaining"])
-                if rt.credits > 0 and rt.hard_credit_until > 0:
-                    rt.hard_credit_until = 0.0
-            await session.commit()
+
+        acc, _ = await self.store.mutate(account_id, _apply)
+        if acc is not None and "credits_remaining" in patch and isinstance(patch["credits_remaining"], (int, float)):
+            rt = self.runtime_for(acc.id, acc.plugin_id, acc.region)
+            rt.credits = float(patch["credits_remaining"])
+            if rt.credits > 0 and rt.hard_credit_until > 0:
+                rt.hard_credit_until = 0.0
 
     async def lock_for_reauth(
         self,
@@ -335,22 +267,24 @@ class AccountPool:
     ) -> bool:
         """CAS-guarded reauthorization lock. Late errors from stale generations are ignored."""
         now = datetime.now(timezone.utc)
-        async with self._db.session() as session:
-            acc = await session.get(Account, account_id)
-            if acc is None:
-                return False
+
+        def _apply(acc: StoredAccount) -> Any:
             if expected_generation is not None and acc.cred_generation != expected_generation:
-                return False
-            already_locked = acc.reauth_required
+                return self.store.SKIP
+            already = acc.reauth_required
             acc.reauth_required = True
             acc.status = "reauth_required"
             acc.auth_error_code = code
             acc.auth_error_at = now
             acc.last_error = reason[:500]
-            plugin_id = acc.plugin_id
-            alias = acc.alias or acc.external_uid or acc.id[:8]
-            await session.commit()
+            return already
 
+        acc, already_locked = await self.store.mutate(account_id, _apply)
+        if acc is None or already_locked is self.store.SKIP:
+            return False
+
+        plugin_id = acc.plugin_id
+        alias = acc.alias or acc.external_uid or acc.id[:8]
         rt = self.runtime_for(account_id, plugin_id)
         rt.last_error = reason[:300]
         if self._alerts and not already_locked:
@@ -403,24 +337,14 @@ class AccountPool:
             model_id, plugin.get_free_model_patterns()
         )
 
-        async with self._db.session() as session:
-            stmt = select(Account).where(
-                Account.plugin_id == plugin.manifest.id,
-                Account.enabled.is_(True),
-            )
-            if region and region != "default":
-                stmt = stmt.where(Account.region == region)
-            stmt = stmt.order_by(Account.created_at.asc())
-            rows = (await session.execute(stmt)).scalars().all()
-            if not rows:
-                return []
-            ids = [a.id for a in rows]
-            sec_rows = (
-                await session.execute(
-                    select(AccountSecret).where(AccountSecret.account_id.in_(ids))
-                )
-            ).scalars().all()
-            sec_map = {s.account_id: self._keystore.decrypt_json(s.ciphertext) for s in sec_rows}
+        reg_filter = region if (region and region != "default") else None
+        rows = await self.store.list_accounts(
+            plugin_id=plugin.manifest.id,
+            region=reg_filter,
+            enabled_only=True,
+        )
+        if not rows:
+            return []
 
         available: list[AccountContext] = []
         soft_cooled: list[tuple[float, AccountContext]] = []
@@ -444,23 +368,7 @@ class AccountPool:
             if rt.is_model_rate_limited(model_id, now):
                 continue
 
-            ctx = AccountContext(
-                id=acc.id,
-                plugin_id=acc.plugin_id,
-                external_uid=acc.external_uid,
-                region=acc.region,
-                alias=acc.alias,
-                kind=acc.kind,
-                device_id=acc.device_id,
-                email=acc.email,
-                enabled=acc.enabled,
-                checkin_enabled=acc.checkin_enabled,
-                reauth_required=acc.reauth_required,
-                cred_generation=acc.cred_generation,
-                concurrency_limit=acc.concurrency_limit,
-                secrets=sec_map.get(acc.id, {}),
-                state=dict(acc.state_json) if isinstance(acc.state_json, dict) else {},
-            )
+            ctx = acc.to_context()
 
             # Sync credit score hint from persisted state if present
             if rt.credits == 0.0 and isinstance(ctx.state.get("credits_remaining"), (int, float)):

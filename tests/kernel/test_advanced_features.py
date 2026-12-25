@@ -628,3 +628,81 @@ async def test_plugin_sidebar_navigation_and_builtin_pages(tmp_path: Path) -> No
             await client.post("/api/plugins/my-provider/enable")
             nav4 = (await client.get("/api/plugins/navigation")).json()["items"]
             assert any(it["plugin_id"] == "my-provider" for it in nav4)
+
+
+async def test_plugin_accounts_stored_as_per_plugin_json_not_db(tmp_path: Path) -> None:
+    import json
+    import sqlite3
+    import pytest
+    from kanadroute_sdk import JournalCorruptError
+    from kanadroute.kernel.wal_journal import FileWalJournal
+
+    settings = _settings(tmp_path)
+    app = create_app(settings)
+    async with app.router.lifespan_context(app):
+        # 1. SQLite DB must NOT contain accounts, account_secrets, or checkin_journals tables
+        db_file = settings.resolved_data_dir() / "kanadroute.db"
+        conn = sqlite3.connect(db_file)
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        conn.close()
+        assert "accounts" not in tables
+        assert "account_secrets" not in tables
+        assert "checkin_journals" not in tables
+
+        # 2. kanadroute-sdk must expose ZERO database entry points
+        sdk_root = Path(__file__).resolve().parents[2] / "packages" / "kanadroute-sdk" / "src"
+        for py_file in sdk_root.rglob("*.py"):
+            txt = py_file.read_text(encoding="utf-8").lower()
+            assert "sqlalchemy" not in txt
+            assert "db_session" not in txt
+            assert "sqlite" not in txt
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            await client.post("/api/auth/login", json={"username": "root", "password": "StrongPassword123!"})
+            z = tmp_path / "tpl_json.zip"
+            pack_plugin_directory(Path(__file__).resolve().parents[2] / "tests/fixtures/my-provider", z)
+            await client.post("/api/plugins/upload", files={"file": ("tpl_json.zip", z.read_bytes(), "application/zip")})
+
+            secret_tok = "super-secret-json-tok-999"
+            s = await client.post("/api/accounts/auth/my-provider/api_key/start", json={"alias": "JsonAcc", "token": secret_tok})
+            poll = await client.get(f"/api/accounts/auth/my-provider/api_key/poll/{s.json()['session_id']}")
+            assert poll.status_code == 200 and poll.json()["status"] == "completed"
+            acc_id = poll.json()["account"]["id"]
+
+            # 3. Account persisted as individual JSON file inside plugin's accounts/ directory with encrypted secrets
+            acc_json_path = settings.resolved_data_dir() / "plugins" / "my-provider" / "accounts" / f"{acc_id}.json"
+            assert acc_json_path.is_file()
+            raw_text = acc_json_path.read_text(encoding="utf-8")
+            assert secret_tok not in raw_text
+            parsed = json.loads(raw_text)
+            assert parsed["id"] == acc_id
+            assert parsed["plugin_id"] == "my-provider"
+            assert isinstance(parsed["secrets_encrypted"], str) and parsed["secrets_encrypted"]
+
+            # 4. FileWalJournal writes per-plugin JSON and fails closed when corrupted
+            wal = FileWalJournal(settings.resolved_data_dir() / "plugins", "my-provider")
+            await wal.put(acc_id, "2026-12-25", "claimed", {"reward": 50}, attempt_id="a1")
+            wal_file = settings.resolved_data_dir() / "plugins" / "my-provider" / "wal" / acc_id / "2026-12-25.json"
+            assert wal_file.is_file()
+            got = await wal.get(acc_id, "2026-12-25")
+            assert got is not None and got["state"] == "claimed" and got["payload"]["reward"] == 50
+            assert len(await wal.list_recent(acc_id)) == 1
+
+            wal_file.write_text("{corrupt-json", encoding="utf-8")
+            with pytest.raises(JournalCorruptError):
+                await wal.get(acc_id, "2026-12-25")
+            with pytest.raises(JournalCorruptError):
+                await wal.put(acc_id, "2026-12-25", "idle", {})
+
+    # 5. Reboot fresh app against same data_dir -> account reloaded from JSON file
+    app2 = create_app(settings)
+    async with app2.router.lifespan_context(app2):
+        async with AsyncClient(transport=ASGITransport(app=app2), base_url="http://test") as client:
+            await client.post("/api/auth/login", json={"username": "root", "password": "StrongPassword123!"})
+            lst = (await client.get("/api/accounts?plugin_id=my-provider")).json()["accounts"]
+            assert any(a["id"] == acc_id and a["alias"] == "JsonAcc" for a in lst)
+
+            # 6. Deleting account removes JSON file from disk
+            del_r = await client.delete(f"/api/accounts/{acc_id}")
+            assert del_r.status_code == 200
+            assert not acc_json_path.exists()

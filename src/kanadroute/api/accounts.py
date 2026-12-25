@@ -10,9 +10,9 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from kanadroute_sdk import ImportedAccountBundle
 from pydantic import BaseModel
-from sqlalchemy import select
 
-from ..db.models import Account, AccountSecret, User
+from ..db.models import User
+from ..kernel.account_store import StoredAccount
 from ..security.rbac import require_admin
 
 router = APIRouter(prefix="/api/accounts", tags=["accounts"])
@@ -36,7 +36,7 @@ class BatchActionBody(BaseModel):
     params: dict[str, Any] = {}
 
 
-def _account_dto(acc: Account, kernel) -> dict[str, Any]:
+def _account_dto(acc: StoredAccount, kernel) -> dict[str, Any]:
     rt = kernel.pool.runtime_for(acc.id, acc.plugin_id, acc.region)
     now = time.time()
     state = dict(acc.state_json) if isinstance(acc.state_json, dict) else {}
@@ -78,88 +78,66 @@ async def _upsert_account_bundle(
     bundle: ImportedAccountBundle,
     *,
     reauth_account_id: str | None = None,
-) -> Account:
+) -> StoredAccount:
     rt = kernel.registry.get(plugin_id)
     unique_device = rt.instance.requires_unique_device_id() if rt else False
-    encrypted = kernel.keystore.encrypt_json(bundle.secrets)
+    store = kernel.account_store
 
-    async with kernel.db.session() as session:
-        existing: Account | None = None
-        if reauth_account_id:
-            existing = await session.get(Account, reauth_account_id)
-        if existing is None and bundle.external_uid:
-            existing = (
-                await session.execute(
-                    select(Account).where(
-                        Account.plugin_id == plugin_id,
-                        Account.external_uid == bundle.external_uid,
-                    )
-                )
-            ).scalar_one_or_none()
+    existing: StoredAccount | None = None
+    if reauth_account_id:
+        existing = await store.get(reauth_account_id, plugin_id=plugin_id)
+    if existing is None and bundle.external_uid:
+        existing = await store.find_by_external_uid(plugin_id, bundle.external_uid)
 
-        # Unique device_id guard (critical for TRAE check-in rules)
-        if unique_device and bundle.device_id:
-            dup = (
-                await session.execute(
-                    select(Account).where(
-                        Account.plugin_id == plugin_id,
-                        Account.device_id == bundle.device_id,
-                    )
-                )
-            ).scalar_one_or_none()
-            if dup is not None and (existing is None or dup.id != existing.id):
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"Device ID '{bundle.device_id}' is already bound to another account",
-                )
-
-        if existing is None:
-            acc = Account(
-                plugin_id=plugin_id,
-                external_uid=bundle.external_uid,
-                region=bundle.region or "default",
-                alias=bundle.alias,
-                kind=bundle.kind,
-                device_id=bundle.device_id,
-                email=bundle.email,
-                status="active",
-                enabled=bundle.enabled,
-                checkin_enabled=bundle.checkin_enabled,
-                concurrency_limit=bundle.concurrency_limit,
-                state_json=dict(bundle.state),
+    # Unique device_id guard (critical for TRAE check-in rules)
+    if unique_device and bundle.device_id:
+        dup = await store.find_by_device_id(plugin_id, bundle.device_id)
+        if dup is not None and (existing is None or dup.id != existing.id):
+            raise HTTPException(
+                status_code=409,
+                detail=f"Device ID '{bundle.device_id}' is already bound to another account",
             )
-            session.add(acc)
-            await session.flush()
-            session.add(AccountSecret(account_id=acc.id, ciphertext=encrypted))
-        else:
-            acc = existing
-            if bundle.alias and not acc.alias:
-                acc.alias = bundle.alias
-            if bundle.external_uid:
-                acc.external_uid = bundle.external_uid
-            if bundle.device_id:
-                acc.device_id = bundle.device_id
-            if bundle.email:
-                acc.email = bundle.email
-            acc.kind = bundle.kind
-            acc.region = bundle.region or acc.region
-            acc.reauth_required = False
-            acc.auth_error_code = None
-            acc.auth_error_at = None
-            acc.status = "active"
-            acc.last_error = None
-            acc.cred_generation += 1
-            merged_state = dict(acc.state_json) if isinstance(acc.state_json, dict) else {}
-            merged_state.update(bundle.state)
-            acc.state_json = merged_state
-            sec = await session.get(AccountSecret, acc.id)
-            if sec is None:
-                session.add(AccountSecret(account_id=acc.id, ciphertext=encrypted))
-            else:
-                sec.ciphertext = encrypted
 
-        await session.commit()
-        await session.refresh(acc)
+    if existing is None:
+        acc = StoredAccount(
+            plugin_id=plugin_id,
+            external_uid=bundle.external_uid,
+            region=bundle.region or "default",
+            alias=bundle.alias,
+            kind=bundle.kind,
+            device_id=bundle.device_id,
+            email=bundle.email,
+            status="active",
+            enabled=bundle.enabled,
+            checkin_enabled=bundle.checkin_enabled,
+            concurrency_limit=bundle.concurrency_limit,
+            state_json=dict(bundle.state),
+            secrets=dict(bundle.secrets),
+        )
+    else:
+        acc = existing
+        if bundle.alias and not acc.alias:
+            acc.alias = bundle.alias
+        if bundle.external_uid:
+            acc.external_uid = bundle.external_uid
+        if bundle.device_id:
+            acc.device_id = bundle.device_id
+        if bundle.email:
+            acc.email = bundle.email
+        acc.kind = bundle.kind
+        acc.region = bundle.region or acc.region
+        acc.reauth_required = False
+        acc.auth_error_code = None
+        acc.auth_error_at = None
+        acc.status = "active"
+        acc.last_error = None
+        acc.cred_generation += 1
+        merged_state = dict(acc.state_json) if isinstance(acc.state_json, dict) else {}
+        merged_state.update(bundle.state)
+        acc.state_json = merged_state
+        acc.secrets = dict(bundle.secrets)
+
+    acc = await store.save(acc)
 
     # Register secret values for log redaction & clear in-memory cooldowns
     secret_strs = [v for v in bundle.secrets.values() if isinstance(v, str) and len(v) >= 8]
@@ -195,13 +173,7 @@ async def list_accounts(
     _: User = Depends(require_admin),
 ):
     kernel = request.app.state.kernel
-    async with kernel.db.session() as session:
-        stmt = select(Account).order_by(Account.plugin_id.asc(), Account.created_at.asc())
-        if plugin_id:
-            stmt = stmt.where(Account.plugin_id == plugin_id)
-        if region:
-            stmt = stmt.where(Account.region == region)
-        rows = (await session.execute(stmt)).scalars().all()
+    rows = await kernel.account_store.list_accounts(plugin_id=plugin_id, region=region)
 
     items = [_account_dto(a, kernel) for a in rows]
     if search:
@@ -240,10 +212,9 @@ async def list_accounts(
 @router.get("/{account_id}")
 async def get_account_detail(account_id: str, request: Request, _: User = Depends(require_admin)):
     kernel = request.app.state.kernel
-    async with kernel.db.session() as session:
-        acc = await session.get(Account, account_id)
-        if acc is None:
-            raise HTTPException(status_code=404, detail="Account not found")
+    acc = await kernel.account_store.get(account_id)
+    if acc is None:
+        raise HTTPException(status_code=404, detail="Account not found")
     dto = _account_dto(acc, kernel)
     sections = []
     rt = kernel.registry.get(acc.plugin_id)
@@ -266,10 +237,8 @@ async def patch_account(
     _: User = Depends(require_admin),
 ):
     kernel = request.app.state.kernel
-    async with kernel.db.session() as session:
-        acc = await session.get(Account, account_id)
-        if acc is None:
-            raise HTTPException(status_code=404, detail="Account not found")
+
+    def _apply(acc: StoredAccount) -> None:
         if body.alias is not None:
             acc.alias = body.alias.strip()
         if body.enabled is not None:
@@ -278,8 +247,10 @@ async def patch_account(
             acc.checkin_enabled = body.checkin_enabled
         if body.concurrency_limit is not None:
             acc.concurrency_limit = max(0, body.concurrency_limit)
-        await session.commit()
-        await session.refresh(acc)
+
+    acc, _ = await kernel.account_store.mutate(account_id, _apply)
+    if acc is None:
+        raise HTTPException(status_code=404, detail="Account not found")
     await kernel.concurrency.notify()
     if body.enabled is not None:
         try:
@@ -297,10 +268,10 @@ async def set_manual_status(
     _: User = Depends(require_admin),
 ):
     kernel = request.app.state.kernel
-    async with kernel.db.session() as session:
-        acc = await session.get(Account, account_id)
-        if acc is None:
-            raise HTTPException(status_code=404, detail="Account not found")
+    if body.action not in ("disable", "cooldown", "restore"):
+        raise HTTPException(status_code=400, detail="Invalid status action")
+
+    def _apply(acc: StoredAccount) -> None:
         if body.action == "disable":
             acc.manual_disabled = True
             acc.manual_until = None
@@ -323,10 +294,10 @@ async def set_manual_status(
             rt.breaker_fails = 0
             rt.soft_rate_until = 0.0
             rt.hard_credit_until = 0.0
-        else:
-            raise HTTPException(status_code=400, detail="Invalid status action")
-        await session.commit()
-        await session.refresh(acc)
+
+    acc, _ = await kernel.account_store.mutate(account_id, _apply)
+    if acc is None:
+        raise HTTPException(status_code=404, detail="Account not found")
     await kernel.concurrency.notify()
     try:
         await kernel.sync_plugin_models(acc.plugin_id, force=True, trigger="account_change")
@@ -338,13 +309,10 @@ async def set_manual_status(
 @router.delete("/{account_id}")
 async def delete_account(account_id: str, request: Request, _: User = Depends(require_admin)):
     kernel = request.app.state.kernel
-    async with kernel.db.session() as session:
-        acc = await session.get(Account, account_id)
-        if acc is None:
-            raise HTTPException(status_code=404, detail="Account not found")
-        plugin_id = acc.plugin_id
-        await session.delete(acc)
-        await session.commit()
+    removed = await kernel.account_store.delete(account_id)
+    if removed is None:
+        raise HTTPException(status_code=404, detail="Account not found")
+    plugin_id = removed.plugin_id
     kernel.pool.remove_runtime(account_id)
     await kernel.concurrency.notify()
     try:

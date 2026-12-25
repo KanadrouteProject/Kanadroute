@@ -55,7 +55,13 @@ icon = "icon.svg"   # 也可写 Lucide 名称；放置 icon.png 等文件后侧�
 
 更完整的页面字段说明见模板仓库中的 `docs/builtin-pages.md`。
 
-## 4. 验证、打包与热安装
+## 4. 数据隔离约定（无数据库入口点）
+
+- 插件账号以**每个账号独立 JSON 文件**保存在各自插件目录：`data/plugins/<plugin_id>/accounts/<account_id>.json`（凭证经 AES-256-GCM 加密存储于 `secrets_encrypted`）。
+- 签到写前日志（Fail-Closed WAL）保存在：`data/plugins/<plugin_id>/wal/<account_id>/<biz_date>.json`。
+- `kanadroute-sdk` 不暴露任何数据库入口点，插件请统一通过 `ctx.accounts_dir`、`ctx.data_dir`、`ctx.get_accounts()`、`ctx.save_account_secrets()`、`ctx.wal_journal` 访问。
+
+## 5. 验证、打包与热安装
 
 ```powershell
 uv run pytest tests -v

@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     port: int = 8000
     data_dir: Path = Field(default_factory=lambda: Path("./data"))
     builtin_plugins_dir: Path | None = None
+    extra_plugins_dir: Path | None = None
     web_dist_dir: Path | None = None
     database_url: str | None = None
     master_key: str | None = None
@@ -50,6 +51,11 @@ class Settings(BaseSettings):
             return self.builtin_plugins_dir.expanduser().resolve()
         # Default: <repo_root>/plugins relative to src/kanadroute/config.py
         return Path(__file__).resolve().parents[2] / "plugins"
+
+    def resolved_extra_plugins_dir(self) -> Path | None:
+        if self.extra_plugins_dir:
+            return self.extra_plugins_dir.expanduser().resolve()
+        return None
 
     def resolved_web_dist_dir(self) -> Path:
         if self.web_dist_dir:
