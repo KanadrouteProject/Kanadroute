@@ -79,6 +79,7 @@ class Database:
     async def init(self, settings: Settings | None = None) -> None:
         async with self.engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+            await conn.run_sync(_ensure_request_log_columns)
         await self.seed_defaults(settings)
 
     async def seed_defaults(self, settings: Settings | None = None) -> None:
@@ -156,3 +157,16 @@ class Database:
 
     async def close(self) -> None:
         await self.engine.dispose()
+
+
+def _ensure_request_log_columns(sync_conn) -> None:
+    """Add newly introduced request log columns on existing SQLite databases."""
+    try:
+        rows = sync_conn.exec_driver_sql("PRAGMA table_info(request_logs)").fetchall()
+    except Exception:
+        return
+    cols = {row[1] for row in rows}
+    if rows and "cache_creation_tokens" not in cols:
+        sync_conn.exec_driver_sql(
+            "ALTER TABLE request_logs ADD COLUMN cache_creation_tokens INTEGER DEFAULT 0"
+        )

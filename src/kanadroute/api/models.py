@@ -45,6 +45,11 @@ class ModelSyncConfigBody(BaseModel):
 @router.get("/models")
 async def model_square(request: Request, refresh: bool = False, user: User = Depends(require_user)):
     kernel = request.app.state.kernel
+    if refresh:
+        try:
+            await kernel.sync_plugin_models(force=True, trigger="manual")
+        except Exception:
+            pass
     async with kernel.db.session() as session:
         group = await session.get(UserGroup, user.group_id) if user.group_id else None
         routes = (
@@ -131,7 +136,11 @@ async def model_square(request: Request, refresh: bool = False, user: User = Dep
             }
         )
     items.sort(key=lambda x: x["id"])
-    return {"models": items, "group_multiplier": multiplier}
+    return {
+        "models": items,
+        "group_multiplier": multiplier,
+        "sync": await kernel.get_model_sync_status(),
+    }
 
 
 @router.get("/admin/models/catalog")

@@ -405,6 +405,7 @@ export interface RequestLogDTO {
   tps: number | null
   prompt_tokens: number
   cached_tokens: number
+  cache_creation_tokens?: number
   completion_tokens: number
   reasoning_tokens: number
   cost_micro: number

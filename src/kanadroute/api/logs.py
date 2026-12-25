@@ -50,6 +50,7 @@ async def dashboard_overview(
     ok_count = sum(1 for r in rows if 200 <= r.status_code < 400)
     prompt_sum = sum(r.prompt_tokens for r in rows)
     cached_sum = sum(r.cached_tokens for r in rows)
+    cache_write_sum = sum(getattr(r, "cache_creation_tokens", 0) or 0 for r in rows)
     comp_sum = sum(r.completion_tokens for r in rows)
     cost_sum = sum(r.cost_micro for r in rows)
     rmb_sum = sum(r.official_cost_rmb for r in rows)
@@ -88,6 +89,7 @@ async def dashboard_overview(
             "success_rate": round(ok_count / req_count * 100, 1) if req_count else 100.0,
             "prompt_tokens": prompt_sum,
             "cached_tokens": cached_sum,
+            "cache_creation_tokens": cache_write_sum,
             "completion_tokens": comp_sum,
             "total_tokens": prompt_sum + comp_sum,
             "cache_hit_rate": round(min(100.0, cached_sum / prompt_sum * 100), 1) if prompt_sum else 0.0,
@@ -174,6 +176,7 @@ async def list_logs(
                 "tps": r.tps,
                 "prompt_tokens": r.prompt_tokens,
                 "cached_tokens": r.cached_tokens,
+                "cache_creation_tokens": getattr(r, "cache_creation_tokens", 0) or 0,
                 "completion_tokens": r.completion_tokens,
                 "reasoning_tokens": r.reasoning_tokens,
                 "cost_micro": r.cost_micro,

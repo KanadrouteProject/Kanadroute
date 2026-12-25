@@ -225,6 +225,22 @@ async def list_accounts(
     }
 
 
+@router.get("/aliases/orphans")
+async def list_orphan_aliases(request: Request, _: User = Depends(require_admin)):
+    kernel = request.app.state.kernel
+    live_ids = {acc.id for acc in await kernel.account_store.list_accounts()}
+    orphans = await kernel.account_aliases.list_orphans(live_ids)
+    return {"orphans": orphans, "total": len(orphans)}
+
+
+@router.post("/aliases/orphans/cleanup")
+async def cleanup_orphan_aliases(request: Request, _: User = Depends(require_admin)):
+    kernel = request.app.state.kernel
+    live_ids = {acc.id for acc in await kernel.account_store.list_accounts()}
+    removed = await kernel.account_aliases.delete_orphans(live_ids)
+    return {"ok": True, "removed": removed}
+
+
 @router.get("/{account_id}")
 async def get_account_detail(account_id: str, request: Request, _: User = Depends(require_admin)):
     kernel = request.app.state.kernel

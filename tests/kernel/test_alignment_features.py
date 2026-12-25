@@ -110,8 +110,24 @@ async def test_account_alias_survives_plugin_account_file_rewrite(tmp_path: Path
             patched = await client.patch(f"/api/accounts/{acc_id}", json={"alias": "内核别名"})
             assert patched.status_code == 200
             assert patched.json()["account"]["alias"] == "内核别名"
-            listed = await client.get("/api/accounts")
+            listed = await client.get("/api/accounts?search=内核别名")
             assert any(a["id"] == acc_id and a["alias"] == "内核别名" for a in listed.json()["accounts"])
+            filtered = await client.get("/api/accounts?plugin_id=apiconnector")
+            assert any(a["id"] == acc_id for a in filtered.json()["accounts"])
+            kernel = app.state.kernel
+            await kernel.account_aliases.set_alias(
+                plugin_id="gone-plugin",
+                account_id="orphan-account",
+                alias="残留别名",
+            )
+            orphans = await client.get("/api/accounts/aliases/orphans")
+            assert orphans.status_code == 200
+            assert orphans.json()["total"] >= 1
+            cleaned = await client.post("/api/accounts/aliases/orphans/cleanup")
+            assert cleaned.status_code == 200
+            assert cleaned.json()["removed"] >= 1
+            after = await client.get("/api/accounts/aliases/orphans")
+            assert after.json()["total"] == 0
 
 
 async def test_trae_callback_accepts_auth_code_info() -> None:
@@ -134,6 +150,19 @@ async def test_trae_callback_accepts_auth_code_info() -> None:
         )
     except Exception as exc:
         assert "未找到 AuthCode" not in str(exc)
+        assert "自检失败" not in str(exc)
+
+
+def test_traecn_callback_self_check_rejects_wrong_loopback() -> None:
+    plugin = _load_plugin("traecn")
+    diagnose = plugin.__class__.__module__
+    import importlib
+
+    mod = importlib.import_module(diagnose)
+    assert mod.diagnose_callback_url("https://example.com/authorize?AuthCode=1")
+    assert mod.diagnose_callback_url("http://127.0.0.1:18924/oauth/callback?AuthCode=1")
+    assert mod.diagnose_callback_url("http://127.0.0.1:9/authorize?AuthCode=1")
+    assert mod.diagnose_callback_url("http://127.0.0.1:18924/authorize?AuthCode=1") is None
 
 
 async def test_apiconnector_prepares_three_protocol_urls() -> None:

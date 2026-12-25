@@ -259,6 +259,7 @@ class OpenedStream:
                     tps=tps,
                     prompt_tokens=self._usage.prompt_tokens,
                     cached_tokens=self._usage.cached_tokens,
+                    cache_creation_tokens=self._usage.cache_creation_tokens,
                     completion_tokens=self._usage.completion_tokens,
                     reasoning_tokens=self._usage.reasoning_tokens,
                     cost_micro=cost_micro,

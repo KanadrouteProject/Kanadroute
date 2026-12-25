@@ -127,6 +127,33 @@ class AccountAliasStore:
             )
         return accounts
 
+    async def list_orphans(self, live_account_ids: set[str]) -> list[dict[str, str]]:
+        async with self._db.session() as session:
+            rows = (await session.execute(select(AccountAlias))).scalars().all()
+        orphans: list[dict[str, str]] = []
+        for row in rows:
+            if row.account_id not in live_account_ids:
+                orphans.append(
+                    {
+                        "plugin_id": row.plugin_id,
+                        "account_id": row.account_id,
+                        "external_uid": row.external_uid or "",
+                        "alias": row.alias,
+                    }
+                )
+        return orphans
+
+    async def delete_orphans(self, live_account_ids: set[str]) -> int:
+        async with self._db.session() as session:
+            rows = (await session.execute(select(AccountAlias))).scalars().all()
+            removed = 0
+            for row in rows:
+                if row.account_id not in live_account_ids:
+                    await session.delete(row)
+                    removed += 1
+            await session.commit()
+            return removed
+
     async def remap_plugin_id(self, old_plugin_id: str, new_plugin_id: str) -> int:
         if old_plugin_id == new_plugin_id:
             return 0

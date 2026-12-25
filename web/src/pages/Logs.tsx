@@ -164,7 +164,7 @@ export function LogsPage() {
                     <TableHead>插件 / 模型</TableHead>
                     <TableHead>协议</TableHead>
                     <TableHead className="text-right">首字 / 总耗时</TableHead>
-                    <TableHead className="text-right">Tokens (缓存)</TableHead>
+                    <TableHead className="text-right">Tokens (读/写缓存)</TableHead>
                     <TableHead className="text-right">费用</TableHead>
                     <TableHead className="text-right">状态</TableHead>
                   </TableRow>
@@ -187,7 +187,10 @@ export function LogsPage() {
                       </TableCell>
                       <TableCell className="text-right text-xs tabular-nums">
                         {r.prompt_tokens + r.completion_tokens}
-                        {r.cached_tokens > 0 && <span className="text-muted-foreground"> ({r.cached_tokens})</span>}
+                        {r.cached_tokens > 0 && <span className="text-muted-foreground"> (读 {r.cached_tokens})</span>}
+                        {(r.cache_creation_tokens ?? 0) > 0 && (
+                          <span className="text-muted-foreground"> (写 {r.cache_creation_tokens})</span>
+                        )}
                       </TableCell>
                       <TableCell className="text-right text-xs tabular-nums">{formatUsd(r.cost_micro)}</TableCell>
                       <TableCell className="text-right">
@@ -405,7 +408,8 @@ export function LogsPage() {
                 ['总耗时', `${selected.total_ms} ms`],
                 ['生成速度 (TPS)', selected.tps != null ? `${selected.tps} t/s` : '—'],
                 ['输入 Tokens', String(selected.prompt_tokens)],
-                ['缓存命中 Tokens', String(selected.cached_tokens)],
+                ['缓存读取 Tokens', String(selected.cached_tokens)],
+                ['缓存写入 Tokens', String(selected.cache_creation_tokens ?? 0)],
                 ['输出 Tokens', String(selected.completion_tokens)],
                 ['推理 Tokens', String(selected.reasoning_tokens)],
                 ['扣费 (USD)', formatUsd(selected.cost_micro)],

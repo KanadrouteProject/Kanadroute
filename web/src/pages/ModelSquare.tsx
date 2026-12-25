@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { apiFetch } from '@/lib/api'
 import { formatCompact } from '@/lib/format'
 import type { ModelItem } from '@/types'
@@ -16,16 +17,31 @@ export function ModelSquarePage() {
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('all')
   const [multiplier, setMultiplier] = useState(1.0)
+  const [syncError, setSyncError] = useState<string | null>(null)
 
   const load = async (refresh = false) => {
     try {
-      const res = await apiFetch<{ models: ModelItem[]; group_multiplier: number }>(
-        `/api/models${refresh ? '?refresh=true' : ''}`,
-      )
+      const res = await apiFetch<{
+        models: ModelItem[]
+        group_multiplier: number
+        sync?: {
+          per_plugin?: Record<string, { status?: string; error?: string | null; count?: number }>
+        }
+      }>(`/api/models${refresh ? '?refresh=true' : ''}`)
       setModels(res.models)
       setMultiplier(res.group_multiplier)
+      const failures = Object.entries(res.sync?.per_plugin ?? {})
+        .filter(([, info]) => info.status === 'error' || (res.models.length === 0 && info.status === 'no_account'))
+        .map(([pid, info]) =>
+          info.status === 'no_account'
+            ? `${pid}: 没有可用账号，无法同步模型目录`
+            : `${pid}: ${info.error || '模型目录同步失败'}`,
+        )
+      setSyncError(failures.length > 0 ? failures.join('；') : null)
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : '加载模型失败')
+      const message = err instanceof Error ? err.message : '加载模型失败'
+      setSyncError(message)
+      toast.error(message)
     }
   }
 
@@ -88,11 +104,22 @@ export function ModelSquarePage() {
         </ToggleGroup>
       </div>
 
+      {syncError && (
+        <Alert variant="destructive">
+          <AlertTitle>模型目录同步失败</AlertTitle>
+          <AlertDescription>{syncError}</AlertDescription>
+        </Alert>
+      )}
+
       {filtered.length === 0 ? (
         <Empty>
           <EmptyHeader>
-            <EmptyTitle>暂无匹配模型</EmptyTitle>
-            <EmptyDescription>插件模型均通过上游账号动态热载入，无写死默认模型。请添加可用账号后在「路由与降级」或「分组列表」中同步。</EmptyDescription>
+            <EmptyTitle>{syncError ? '模型目录未能载入' : '暂无匹配模型'}</EmptyTitle>
+            <EmptyDescription>
+              {syncError
+                ? '请根据上方失败原因检查账号授权、上游连通性或插件状态后重试。'
+                : '插件模型均通过上游账号动态热载入，无写死默认模型。请添加可用账号后在「路由与降级」或「分组列表」中同步。'}
+            </EmptyDescription>
           </EmptyHeader>
         </Empty>
       ) : (

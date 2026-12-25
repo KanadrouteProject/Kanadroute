@@ -42,6 +42,8 @@ export function AdminAccountsPage() {
   })
   const [pluginFilter, setPluginFilter] = useState('all')
   const [search, setSearch] = useState('')
+  const [orphanCount, setOrphanCount] = useState(0)
+  const [cleaningOrphans, setCleaningOrphans] = useState(false)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [wizardOpen, setWizardOpen] = useState(false)
   const [reauthTarget, setReauthTarget] = useState<AccountDTO | null>(null)
@@ -62,11 +64,17 @@ export function AdminAccountsPage() {
     setPlugins(pRes.plugins)
     setData(aRes)
     void refreshPluginNav()
+    try {
+      const orphanRes = await apiFetch<{ total: number }>('/api/accounts/aliases/orphans')
+      setOrphanCount(orphanRes.total)
+    } catch {
+      setOrphanCount(0)
+    }
   }
 
   useEffect(() => {
     void load()
-  }, [pluginFilter])
+  }, [pluginFilter, search])
 
   const openDetail = async (acc: AccountDTO) => {
     setDetailAccount(acc)
@@ -208,11 +216,34 @@ export function AdminAccountsPage() {
           />
           <Input
             className="w-56"
-            placeholder="搜索备注 / UID / 邮箱..."
+            placeholder="搜索别名 / UID / 邮箱..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && void load()}
           />
+          {orphanCount > 0 && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={cleaningOrphans}
+              onClick={async () => {
+                setCleaningOrphans(true)
+                try {
+                  const res = await apiFetch<{ removed: number }>('/api/accounts/aliases/orphans/cleanup', {
+                    method: 'POST',
+                  })
+                  toast.success(`已清理 ${res.removed} 条卸载插件后残留的别名`)
+                  await load()
+                } catch (err) {
+                  toast.error(err instanceof Error ? err.message : '清理残留别名失败')
+                } finally {
+                  setCleaningOrphans(false)
+                }
+              }}
+            >
+              清理残留别名 ({orphanCount})
+            </Button>
+          )}
         </div>
 
         {pluginFilter !== 'all' && batchActions.length > 0 && (
