@@ -20,7 +20,13 @@ from ..security.redact import SecretRedactor
 from .alerts import AlertService
 from .context_impl import ScopedKernelContext
 from .http_factory import create_http_client
-from .plugin_installer import InstalledPackage, PluginInstallError, install_zip_archive
+from .plugin_installer import (
+    InstalledPackage,
+    PluginInstallError,
+    find_missing_dependencies,
+    install_missing_dependencies,
+    install_zip_archive,
+)
 from .plugin_registry import PluginRegistry, PluginRuntime
 from .pool import AccountPool
 from .scheduler import KernelScheduler
@@ -86,6 +92,20 @@ class PluginManager:
             await self._plugin_logs.record(
                 plugin_id, action, message, level=level, status=status, detail=detail
             )
+
+    async def refresh_builtin_plugins(self) -> None:
+        """Rescan `plugins/` so newly dropped builtin plugins appear even before a restart."""
+        await self._sync_builtin_records()
+        async with self._db.session() as session:
+            records = (await session.execute(select(PluginRecord))).scalars().all()
+        for rec in records:
+            if rec.source != "builtin" or not rec.enabled or self.registry.get(rec.id) is not None:
+                continue
+            try:
+                await self.load_plugin(rec.id)
+            except Exception as exc:
+                logger.warning("Failed to load builtin plugin '%s' during refresh: %s", rec.id, exc)
+                await self._set_record_status(rec.id, "error", str(exc))
 
     async def bootstrap(self) -> None:
         """Discover built-in plugins and load all enabled built-in + uploaded plugins."""
@@ -212,6 +232,11 @@ class PluginManager:
             raise PluginInstallError(f"Plugin '{plugin_id}' not found")
         install_dir = Path(rec.install_path)
         manifest = PluginManifest.from_toml_file(install_dir / "plugin.toml")
+        missing = find_missing_dependencies(manifest.dependencies, extra_paths=[install_dir / ".deps"])
+        if missing:
+            raise PluginInstallError(
+                "缺少依赖：" + "、".join(missing) + "。请在插件中心安装依赖后再加载。"
+            )
 
         if self.registry.get(plugin_id) is not None:
             await self._unload_plugin_locked(plugin_id)
@@ -526,6 +551,74 @@ class PluginManager:
                 detail={"delete_accounts": delete_accounts},
             )
         await self._notify_plugin_changed(plugin_id, "unloaded")
+
+    def inspect_plugin_files(self, rec: PluginRecord) -> dict[str, Any]:
+        install_dir = Path(rec.install_path)
+        homepage = ""
+        dependencies: list[str] = []
+        missing: list[str] = []
+        if isinstance(rec.manifest_json, dict):
+            homepage = str(rec.manifest_json.get("homepage") or "")
+            raw_deps = rec.manifest_json.get("dependencies") or []
+            if isinstance(raw_deps, list):
+                dependencies = [str(x) for x in raw_deps]
+        manifest_path = install_dir / "plugin.toml"
+        if manifest_path.is_file():
+            try:
+                manifest = PluginManifest.from_toml_file(manifest_path)
+                homepage = manifest.homepage or homepage
+                dependencies = list(manifest.dependencies)
+            except Exception:
+                pass
+        try:
+            missing = find_missing_dependencies(dependencies, extra_paths=[install_dir / ".deps"])
+        except PluginInstallError:
+            missing = list(dependencies)
+        readme_path = next(
+            (p for p in (install_dir / "README.md", install_dir / "readme.md") if p.is_file()),
+            None,
+        )
+        return {
+            "homepage": homepage,
+            "dependencies": dependencies,
+            "missing_deps": missing,
+            "needs_deps_install": bool(missing),
+            "has_readme": readme_path is not None,
+        }
+
+    def read_plugin_readme(self, rec: PluginRecord) -> str:
+        install_dir = Path(rec.install_path)
+        for name in ("README.md", "readme.md"):
+            path = install_dir / name
+            if path.is_file():
+                return path.read_text(encoding="utf-8")
+        raise PluginInstallError(f"Plugin '{rec.id}' has no README.md")
+
+    async def install_plugin_dependencies(self, plugin_id: str, *, allow_uv_install: bool = True) -> dict[str, Any]:
+        async with self._db.session() as session:
+            rec = await session.get(PluginRecord, plugin_id)
+        if rec is None:
+            raise PluginInstallError(f"Plugin '{plugin_id}' not found")
+        if not allow_uv_install:
+            raise PluginInstallError("当前已禁用 uv 自动安装依赖")
+        install_dir = Path(rec.install_path)
+        manifest = PluginManifest.from_toml_file(install_dir / "plugin.toml")
+        installed = await asyncio.to_thread(
+            install_missing_dependencies,
+            manifest.dependencies,
+            install_dir / ".deps",
+        )
+        loaded = False
+        if rec.enabled:
+            await self.load_plugin(plugin_id)
+            loaded = True
+        await self._log(
+            plugin_id,
+            "lifecycle.deps",
+            "已安装插件依赖" + (f"：{', '.join(installed)}" if installed else "（无需新增）"),
+            detail={"installed": installed, "loaded": loaded},
+        )
+        return {"id": plugin_id, "installed": installed, "loaded": loaded}
 
     async def shutdown_all(self) -> None:
         for rt in list(self.registry.all()):

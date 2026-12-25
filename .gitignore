@@ -8,6 +8,10 @@ build/
 .pytest_cache/
 .ruff_cache/
 
+# Plugin-local dependency installs
+plugins/*/.deps/
+**/.deps/
+
 # Local runtime state & secrets
 data/
 .env

@@ -246,9 +246,15 @@ export interface PluginDTO {
   icon?: string
   icon_url?: string | null
   has_icon_image?: boolean
+  homepage?: string
+  dependencies?: string[]
+  missing_deps?: string[]
+  needs_deps_install?: boolean
+  has_readme?: boolean
   manifest: Record<string, unknown> & {
     description?: string
     author?: string
+    homepage?: string
     capabilities?: string[]
     regions?: string[]
     dependencies?: string[]

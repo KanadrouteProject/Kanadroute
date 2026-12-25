@@ -76,8 +76,34 @@ def _find_plugin_root(staging_dir: Path) -> Path:
     raise PluginInstallError("plugin.toml not found at archive root or single top-level directory")
 
 
-def _validate_and_find_missing_deps(deps: list[str]) -> list[str]:
+def _normalize_dist_name(name: str) -> str:
+    return name.lower().replace("_", "-")
+
+
+def _requirement_satisfied(req: Requirement, *, search_paths: list[str] | None = None) -> bool:
+    try:
+        if search_paths:
+            wanted = _normalize_dist_name(req.name)
+            installed_ver = None
+            for dist in importlib.metadata.distributions(path=search_paths):
+                dist_name = _normalize_dist_name(dist.metadata.get("Name") or "")
+                if dist_name == wanted:
+                    installed_ver = dist.version
+                    break
+        else:
+            installed_ver = importlib.metadata.version(req.name)
+        if installed_ver and (not req.specifier or Version(installed_ver) in req.specifier):
+            return True
+    except importlib.metadata.PackageNotFoundError:
+        return False
+    except Exception:
+        return False
+    return False
+
+
+def find_missing_dependencies(deps: list[str], *, extra_paths: list[Path] | None = None) -> list[str]:
     missing: list[str] = []
+    search_paths = [str(p.resolve()) for p in extra_paths or [] if p.is_dir()]
     for raw in deps:
         spec = raw.strip()
         if not spec:
@@ -93,14 +119,43 @@ def _validate_and_find_missing_deps(deps: list[str]) -> list[str]:
             raise PluginInstallError(f"Invalid dependency specifier '{spec}': {exc}") from exc
         if req.url:
             raise PluginInstallError(f"Direct URL dependencies are forbidden: '{spec}'")
-        # Check if already satisfied in current environment
-        try:
-            installed_ver = importlib.metadata.version(req.name)
-            if not req.specifier or Version(installed_ver) in req.specifier:
-                continue
-        except importlib.metadata.PackageNotFoundError:
-            pass
+        if _requirement_satisfied(req):
+            continue
+        if search_paths and _requirement_satisfied(req, search_paths=search_paths):
+            continue
         missing.append(spec)
+    return missing
+
+
+def _validate_and_find_missing_deps(deps: list[str]) -> list[str]:
+    return find_missing_dependencies(deps)
+
+
+def install_missing_dependencies(deps: list[str], target_dir: Path) -> list[str]:
+    """Install missing PyPI deps into `target_dir` via uv and return the installed specs."""
+    missing = find_missing_dependencies(deps, extra_paths=[target_dir])
+    if not missing:
+        return []
+    target_dir.mkdir(parents=True, exist_ok=True)
+    uv_bin = shutil.which("uv")
+    if not uv_bin:
+        raise PluginInstallError("uv executable not found in PATH; cannot install plugin deps")
+    cmd = [
+        uv_bin,
+        "pip",
+        "install",
+        "--target",
+        str(target_dir),
+        "--python",
+        sys.executable,
+        *missing,
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+    if res.returncode != 0:
+        raise PluginInstallError(
+            f"uv pip install failed for {', '.join(missing)}",
+            log=(res.stdout + "\n" + res.stderr).strip(),
+        )
     return missing
 
 
@@ -204,28 +259,12 @@ def install_zip_archive(
                     f"Missing required dependencies (auto uv install is disabled): {', '.join(missing_deps)}"
                 )
             deps_dir = plugin_root / ".deps"
-            deps_dir.mkdir(parents=True, exist_ok=True)
-            uv_bin = shutil.which("uv")
-            if not uv_bin:
-                raise PluginInstallError("uv executable not found in PATH; cannot install plugin deps")
-            cmd = [
-                uv_bin,
-                "pip",
-                "install",
-                "--target",
-                str(deps_dir),
-                "--python",
-                sys.executable,
-                *missing_deps,
-            ]
-            logs.append(f"$ {' '.join(cmd)}")
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
-            logs.append((res.stdout + "\n" + res.stderr).strip())
-            if res.returncode != 0:
-                raise PluginInstallError(
-                    f"uv pip install failed for {', '.join(missing_deps)}", log="\n".join(logs)
-                )
-            installed_deps = missing_deps
+            try:
+                installed_deps = install_missing_dependencies(manifest.dependencies, deps_dir)
+            except PluginInstallError as exc:
+                logs.append(exc.log)
+                raise PluginInstallError(str(exc), log="\n".join(logs) if logs else exc.log) from exc
+            logs.append(f"Installed deps: {', '.join(installed_deps)}")
 
         preflight_out = _run_subprocess_preflight(plugin_root, manifest, deps_dir)
         logs.append(f"Preflight OK: {preflight_out}")

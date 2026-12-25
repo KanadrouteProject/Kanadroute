@@ -29,6 +29,7 @@ class RegistrySourceBody(BaseModel):
 @router.get("")
 async def list_plugins(request: Request, _: User = Depends(require_admin)):
     kernel = request.app.state.kernel
+    await kernel.plugin_manager.refresh_builtin_plugins()
     async with kernel.db.session() as session:
         records = (
             await session.execute(select(PluginRecord).order_by(PluginRecord.source.asc(), PluginRecord.id.asc()))
@@ -56,6 +57,7 @@ async def list_plugins(request: Request, _: User = Depends(require_admin)):
             install_path=rec.install_path,
             icon_value=str(manifest_icon) if manifest_icon else None,
         )
+        file_fields = kernel.plugin_manager.inspect_plugin_files(rec)
         items.append(
             {
                 "id": rec.id,
@@ -76,6 +78,7 @@ async def list_plugins(request: Request, _: User = Depends(require_admin)):
                 "jobs": kernel.scheduler.list_jobs(rec.id),
                 "updated_at": rec.updated_at.isoformat() if rec.updated_at else None,
                 **icon_fields,
+                **file_fields,
             }
         )
     return {"plugins": items}
@@ -128,6 +131,45 @@ async def get_plugin_navigation(request: Request, _: User = Depends(require_admi
             )
     items.sort(key=lambda it: (it["sidebar_order"], it["plugin_id"], it["page_id"]))
     return {"items": items}
+
+
+@router.get("/{plugin_id}/readme")
+async def get_plugin_readme(plugin_id: str, request: Request, _: User = Depends(require_admin)):
+    kernel = request.app.state.kernel
+    async with kernel.db.session() as session:
+        rec = await session.get(PluginRecord, plugin_id)
+    if rec is None:
+        raise HTTPException(status_code=404, detail=f"Plugin '{plugin_id}' not found")
+    try:
+        markdown = kernel.plugin_manager.read_plugin_readme(rec)
+    except PluginInstallError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"id": plugin_id, "name": rec.name, "markdown": markdown}
+
+
+@router.post("/{plugin_id}/install-deps")
+async def install_plugin_deps(plugin_id: str, request: Request, actor: User = Depends(require_root)):
+    kernel = request.app.state.kernel
+    allow_uv = bool(await kernel.get_system_setting("allow_uv_install", kernel.settings.allow_uv_install))
+    try:
+        result = await kernel.plugin_manager.install_plugin_dependencies(
+            plugin_id, allow_uv_install=allow_uv
+        )
+    except PluginInstallError as exc:
+        raise HTTPException(status_code=400, detail={"message": str(exc), "preflight_log": exc.log}) from exc
+    async with kernel.db.session() as session:
+        session.add(
+            AuditLog(
+                actor_user_id=actor.id,
+                action="plugin.install_deps",
+                target_type="plugin",
+                target_id=plugin_id,
+                detail_json={"installed": result.get("installed", [])},
+                client_ip=request.client.host if request.client else "",
+            )
+        )
+        await session.commit()
+    return result
 
 
 @router.get("/{plugin_id}/icon")

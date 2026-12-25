@@ -312,7 +312,7 @@ class MyProviderConfig(BaseModel):
 | 插件 | 主仓库目录 | 独立示例仓库 | 可参考的典型模式 |
 | --- | --- | --- | --- |
 | `qoder` | [plugins/qoder](plugins/qoder) | [KanadrouteProject/kanadroute-plugin-qoder](https://github.com/KanadrouteProject/kanadroute-plugin-qoder) | `http2=False`、`Accept-Encoding: identity`、`RefreshPolicy(single_attempt=True)` 严格单次刷新防吊销、PAT 兑换、多桶额度与中文错误码映射 |
-| `workbuddy` | [plugins/workbuddy](plugins/workbuddy) | [KanadrouteProject/kanadroute-plugin-workbuddy](https://github.com/KanadrouteProject/kanadroute-plugin-workbuddy) | CN/Global 双区域、`cred_generation` CAS、两阶段 OAuth、聊天头剥离 `X-Refresh-Token`、6004 模型冷却解析、`region_filter` 专属动作 |
+| `workbuddy` | [plugins/workbuddy](plugins/workbuddy) | [KanadrouteProject/kanadroute-plugin-workbuddy](https://github.com/KanadrouteProject/kanadroute-plugin-workbuddy) | CN/Global 双区域、`cred_generation` CAS、两阶段 OAuth、聊天头剥离 `X-Refresh-Token`、提示词防护与阻断词删除、官方提示词注入、6004 模型冷却解析、`region_filter` 专属动作 |
 | `codearts` | [plugins/codearts](plugins/codearts) | [KanadrouteProject/kanadroute-plugin-codearts](https://github.com/KanadrouteProject/kanadroute-plugin-codearts) | `SDK-HMAC-SHA256` 签名、PKCE(`SHA-256`) + ES256 DPoP、无头手动粘贴回调 URL、自定义工具双向桥接、`SESSION_LIMIT` 退避、二阶段签到 |
 | `trae` | [plugins/trae](plugins/trae) | [KanadrouteProject/kanadroute-plugin-trae](https://github.com/KanadrouteProject/kanadroute-plugin-trae) | `User-Agent: node` 抗风控、桌面密文导入、ECDSA P-256 `DeviceProof`、默认 `single_account_affinity`、唯一 `device_id`、`wal_journal` Fail-Closed 幂等签到 |
 
@@ -335,6 +335,8 @@ uv run kanadroute plugin pack . -o dist/qoder-1.0.0.zip
 - 左侧 **`插件工作区`** 会出现该插件菜单，并默认显示插件自带图标；
 - 「上游账号池」仍可统一管理该插件账号；
 - 也可直接把独立仓库目录放到主仓库 `plugins/` 下作为内置插件加载。
+- 官方内置插件在 `plugin.toml` 的 `homepage` 中链接到各自独立远程仓库；插件中心提供「简介」按钮读取 `README.md` 并以 Markdown 渲染。
+- 已放入 `plugins/` 但依赖尚未安装的插件仍会显示在插件中心，Root 可点击「安装依赖」把缺失包安装到该插件的 `.deps/`，无需改动主仓库 `pyproject.toml`。
 
 各独立仓库的 `README.md` 写有对应插件的能力说明、区域、认证方式与安装步骤。
 

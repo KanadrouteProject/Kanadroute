@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import {
+  BookOpenIcon,
   DownloadIcon,
+  ExternalLinkIcon,
   PlusIcon,
   RefreshCwIcon,
   RotateCcwIcon,
@@ -47,6 +49,7 @@ import { Combobox } from '@/components/ui/combobox'
 import { Spinner } from '@/components/ui/spinner'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { CodeBlock, CodeBlockContent, CodeBlockHeader, CodeBlockTitle } from '@/components/ui/code-block'
+import { MarkdownView } from '@/components/plugins/MarkdownView'
 import { PluginGlyph } from '@/components/plugins/PluginGlyph'
 import { SchemaFormRenderer } from '@/components/plugins/SchemaFormRenderer'
 import { useAuth } from '@/context/auth'
@@ -82,13 +85,14 @@ interface MarketplaceItem {
   install_state: 'available' | 'installed' | 'update_available'
 }
 
-type BusyAction = 'toggle-enable' | 'toggle-disable' | 'reload' | 'rollback' | null
+type BusyAction = 'toggle-enable' | 'toggle-disable' | 'reload' | 'rollback' | 'install-deps' | null
 
 const PLUGIN_STATUS_LABELS: Record<string, string> = {
   active: '运行中',
   disabled: '已停用',
   error: '异常',
   unloaded: '未加载',
+  deps_missing: '待安装依赖',
 }
 
 export function AdminPluginsPage() {
@@ -117,6 +121,9 @@ export function AdminPluginsPage() {
   const [logLevel, setLogLevel] = useState('all')
 
   const [uninstallTarget, setUninstallTarget] = useState<PluginDTO | null>(null)
+  const [readmePlugin, setReadmePlugin] = useState<PluginDTO | null>(null)
+  const [readmeMarkdown, setReadmeMarkdown] = useState('')
+  const [readmeLoading, setReadmeLoading] = useState(false)
   const [regOpen, setRegOpen] = useState(false)
   const [regName, setRegName] = useState('')
   const [regUrl, setRegUrl] = useState('')
@@ -248,6 +255,42 @@ export function AdminPluginsPage() {
     }
   }
 
+  const installPluginDeps = async (p: PluginDTO) => {
+    if (busyActions[p.id]) return
+    setBusy(p.id, 'install-deps')
+    try {
+      const res = await apiFetch<{ installed: string[]; loaded: boolean }>(
+        `/api/plugins/${p.id}/install-deps`,
+        { method: 'POST' },
+      )
+      toast.success(
+        res.installed.length > 0
+          ? `已安装 ${p.name} 的依赖：${res.installed.join('、')}`
+          : `${p.name} 的依赖已齐全`,
+      )
+      await load()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '安装依赖失败')
+    } finally {
+      setBusy(p.id, null)
+    }
+  }
+
+  const openReadme = async (p: PluginDTO) => {
+    setReadmePlugin(p)
+    setReadmeMarkdown('')
+    setReadmeLoading(true)
+    try {
+      const res = await apiFetch<{ markdown: string }>(`/api/plugins/${p.id}/readme`)
+      setReadmeMarkdown(res.markdown)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '加载插件简介失败')
+      setReadmePlugin(null)
+    } finally {
+      setReadmeLoading(false)
+    }
+  }
+
   const rollbackPlugin = async (p: PluginDTO) => {
     if (busyActions[p.id]) return
     setBusy(p.id, 'rollback')
@@ -376,21 +419,71 @@ export function AdminPluginsPage() {
                     <p className="line-clamp-2 text-xs text-muted-foreground">
                       {String(p.manifest?.description || '—')}
                     </p>
+                    {(p.homepage || p.manifest?.homepage) && (
+                      <a
+                        href={p.homepage || String(p.manifest?.homepage)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-xs text-primary underline-offset-4 hover:underline"
+                      >
+                        <ExternalLinkIcon className="size-3.5" />
+                        远程仓库
+                      </a>
+                    )}
                     <div className="flex flex-wrap gap-1.5">
-                      <Badge variant={p.status === 'active' ? 'secondary' : p.status === 'error' ? 'destructive' : 'outline'}>
-                        {PLUGIN_STATUS_LABELS[p.status] || p.status}
+                      <Badge
+                        variant={
+                          p.needs_deps_install
+                            ? 'outline'
+                            : p.status === 'active'
+                              ? 'secondary'
+                              : p.status === 'error'
+                                ? 'destructive'
+                                : 'outline'
+                        }
+                      >
+                        {p.needs_deps_install
+                          ? PLUGIN_STATUS_LABELS.deps_missing
+                          : PLUGIN_STATUS_LABELS[p.status] || p.status}
                       </Badge>
                       <Badge variant="outline">{p.source === 'builtin' ? '内置' : '远程上传'}</Badge>
                       <Badge variant="outline" className="tabular-nums">{p.account_count} 账号</Badge>
                       {p.in_flight > 0 && <Badge variant="secondary">{p.in_flight} 在途</Badge>}
                     </div>
-                    {p.error_message && (
+                    {p.needs_deps_install && (
+                      <Alert>
+                        <AlertDescription className="text-xs">
+                          缺少依赖：{(p.missing_deps || []).join('、')}
+                        </AlertDescription>
+                      </Alert>
+                    )}
+                    {p.error_message && !p.needs_deps_install && (
                       <Alert variant="destructive">
                         <AlertDescription className="text-xs">{p.error_message}</AlertDescription>
                       </Alert>
                     )}
                   </CardContent>
                   <CardFooter className="flex flex-wrap gap-2 border-t pt-3">
+                    {p.has_readme && (
+                      <Button variant="outline" size="sm" onClick={() => void openReadme(p)}>
+                        <BookOpenIcon data-icon="inline-start" />
+                        简介
+                      </Button>
+                    )}
+                    {isRoot && p.needs_deps_install && (
+                      <Button
+                        size="sm"
+                        disabled={busy !== null}
+                        onClick={() => void installPluginDeps(p)}
+                      >
+                        {busy === 'install-deps' ? (
+                          <Spinner data-icon="inline-start" />
+                        ) : (
+                          <DownloadIcon data-icon="inline-start" />
+                        )}
+                        安装依赖
+                      </Button>
+                    )}
                     <Button variant="outline" size="sm" onClick={() => void openConfig(p)}>
                       <SettingsIcon data-icon="inline-start" />
                       配置
@@ -681,6 +774,42 @@ export function AdminPluginsPage() {
           </div>
           <SheetFooter className="flex-row justify-end border-t pt-3">
             <Button variant="outline" onClick={() => setLogPlugin(null)}>关闭</Button>
+          </SheetFooter>
+        </SheetContent>
+      </Sheet>
+
+      <Sheet open={readmePlugin !== null} onOpenChange={(v) => !v && setReadmePlugin(null)}>
+        <SheetContent size="lg" className="flex flex-col">
+          <SheetHeader>
+            <SheetTitle>{readmePlugin?.name || '插件简介'}</SheetTitle>
+            <SheetDescription>
+              {readmePlugin?.homepage ? (
+                <a
+                  href={readmePlugin.homepage}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-primary underline-offset-4 hover:underline"
+                >
+                  <ExternalLinkIcon className="size-3.5" />
+                  打开远程仓库
+                </a>
+              ) : (
+                '插件 README.md 说明'
+              )}
+            </SheetDescription>
+          </SheetHeader>
+          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+            {readmeLoading ? (
+              <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Spinner />
+                正在加载简介...
+              </div>
+            ) : (
+              <MarkdownView markdown={readmeMarkdown} />
+            )}
+          </div>
+          <SheetFooter className="flex-row justify-end border-t pt-3">
+            <Button variant="outline" onClick={() => setReadmePlugin(null)}>关闭</Button>
           </SheetFooter>
         </SheetContent>
       </Sheet>
