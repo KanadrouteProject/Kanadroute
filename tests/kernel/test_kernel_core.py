@@ -95,7 +95,7 @@ def test_plugin_installer_rejects_zip_slip(tmp_path: Path) -> None:
 
 async def test_full_gateway_multi_user_hot_upload_lifecycle(tmp_path: Path) -> None:
     """End-to-end: Root login -> hot-upload template .zip -> create user/token -> call 3 protocols -> rollback/uninstall."""
-    template_dir = Path(__file__).resolve().parents[2] / "plugin-template"
+    template_dir = Path(__file__).resolve().parents[2] / "tests/fixtures/my-provider"
     zip_path = tmp_path / "my-provider-1.0.0.zip"
     _, expected_sha = pack_plugin_directory(template_dir, zip_path)
 

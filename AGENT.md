@@ -24,7 +24,6 @@ Kanadroute/
 │   ├── security/                   # keystore、password、session、redact、rbac
 │   └── __main__.py                 # CLI 入口（serve / plugin new|validate|pack）
 ├── plugins/                        # 4 个官方内置插件（codearts / qoder / trae / workbuddy）
-├── plugin-template/                # 官方插件开发启动模板（含契约测试）
 ├── web/                            # React 19 + Tailwind v4 + shadcn/ui 前端控制台
 │   ├── components.json             # shadcn/ui 配置（radix-nova / lucide / Tailwind v4）
 │   └── src/
@@ -35,8 +34,11 @@ Kanadroute/
 │       ├── pages/                  # 登录、初始化、仪表盘与各业务/管理页面
 │       └── index.css               # OKLCH 双主题语义令牌、滚动条槽位与 View Transitions 样式
 ├── tests/                          # 微内核与内置插件测试套件
-└── docs/plugin-development.md      # 简明插件开发速查文档
+│   └── fixtures/my-provider/       # 内核测试用演示插件夹具（非正式模板）
+└── docs/                           # 文档中心（框架特性、开发指南、模板仓库、图标、示例插件）
 ```
+
+官方插件启动模板已独立发布：[KanadrouteProject/kanadroute-plugin-template](https://github.com/KanadrouteProject/kanadroute-plugin-template)。
 
 ### 1.3 仓库边界与安全红线
 1. **严格目录隔离**：所有开发与文件修改必须限定在 `Kanadroute/` 目录内，绝不修改外层任何参考仓库。
@@ -62,13 +64,13 @@ Kanadroute/
 # 1. 启动开发服务（在 Kanadroute/ 下执行）
 uv run kanadroute serve --host 127.0.0.1 --port 8080
 
-# 2. 运行全部后端与模板契约测试
-uv run pytest tests plugin-template/tests -v
+# 2. 运行全部后端测试
+uv run pytest tests -v
 
 # 3. 插件脚手架、预检与打包
 uv run kanadroute plugin new my-provider
-uv run kanadroute plugin validate plugin-template
-uv run kanadroute plugin pack plugin-template -o dist/my-provider-1.0.0.zip
+uv run kanadroute plugin validate <plugin-dir>
+uv run kanadroute plugin pack <plugin-dir> -o dist/my-provider-1.0.0.zip
 
 # 4. 前端安装与生产构建（在 Kanadroute/web/ 下执行）
 pnpm install
@@ -143,7 +145,11 @@ if ($hits) { $hits | ForEach-Object { "$($_.Path):$($_.LineNumber): $($_.Line.Tr
 Kanadroute 的**官方内置插件**与**远程上传 `.zip` 插件包**共享完全相同的 `kanadroute-sdk` 契约，支持 Root 管理员免重启热加载、热升级、版本回滚与热卸载，并通过声明式 `PluginUISchema` **零前端编译**生成原生 `shadcn/ui` 界面。
 
 ### 步骤 1：创建插件脚手架
+官方模板仓库：[KanadrouteProject/kanadroute-plugin-template](https://github.com/KanadrouteProject/kanadroute-plugin-template)。框架特性见 [docs/plugin-framework.md](docs/plugin-framework.md)。
+
 ```powershell
+git clone https://github.com/KanadrouteProject/kanadroute-plugin-template.git my-provider
+# 或
 uv run kanadroute plugin new my-provider -o my-provider
 ```
 标准目录结构：
@@ -264,7 +270,7 @@ class MyProviderConfig(BaseModel):
    - `account_actions`（`AccountActionSpec`）：在账号行或批量工具栏渲染按钮（如签到、探额、刷新），通过 `execute_action(action_id, account, params)` 处理；支持 `region_filter`（如仅 `cn` 显示）。
    - `import_formats` / `supports_export`：对接 `import_account()` 与 `export_account()`。
    - `get_account_detail_sections(account) -> list[DetailSection]`：`kind` 支持 `kv_grid`、`progress_bars`、`badge_list`、`table`、`alert`。
-   - `builtin_pages`（`list[BuiltinPageSpec]`）+ `get_builtin_page_data(page_id, accounts) -> BuiltinPagePayload`：插件可声明左侧侧边栏 **`插件工作区`** 专属菜单（路由 `/admin/p/{plugin_id}/{page_id}`，通过 `GET /api/plugins/navigation` 与 `GET /api/plugins/{plugin_id}/pages/{page_id}` 驱动通用渲染器 [PluginBuiltinPage.tsx](web/src/pages/admin/PluginBuiltinPage.tsx)），展示插件独有统计卡片、告警、自定义列（支持点路径 `extras.*` / `state.*`）、行内/批量按钮与定时任务，同时保留统一的「上游账号池」门户（`/admin/accounts`）。侧边栏菜单默认显示该插件自己的图标（图片优先，其次 `plugin.toml` 的 Lucide 名称）。完整开发教程与 AI Agent 约定见 [plugin-template/AGENT.md](plugin-template/AGENT.md) 与 [plugin-template/docs/builtin-pages.md](plugin-template/docs/builtin-pages.md)。
+   - `builtin_pages`（`list[BuiltinPageSpec]`）+ `get_builtin_page_data(page_id, accounts) -> BuiltinPagePayload`：插件可声明左侧侧边栏 **`插件工作区`** 专属菜单（路由 `/admin/p/{plugin_id}/{page_id}`，通过 `GET /api/plugins/navigation` 与 `GET /api/plugins/{plugin_id}/pages/{page_id}` 驱动通用渲染器 [PluginBuiltinPage.tsx](web/src/pages/admin/PluginBuiltinPage.tsx)），展示插件独有统计卡片、告警、自定义列（支持点路径 `extras.*` / `state.*`）、行内/批量按钮与定时任务，同时保留统一的「上游账号池」门户（`/admin/accounts`）。侧边栏菜单默认显示该插件自己的图标（图片优先，其次 `plugin.toml` 的 Lucide 名称）。完整开发教程与 AI Agent 约定见模板仓库中的 `AGENT.md` 与 `docs/builtin-pages.md`，主仓库文档见 [docs/README.md](docs/README.md)。
 2. **定时任务**：
    - 在 `get_scheduled_jobs()` 返回 `list[ScheduledJobSpec]`（`trigger="cron"` 或 `"interval"`，默认 `timezone="Asia/Shanghai"`）。
    - 在 `run_scheduled_job(job_id)` 中分派具体逻辑（微内核通过 APScheduler 自动注册并在卸载/热重载时自动注销）。
@@ -346,7 +352,7 @@ uv run kanadroute plugin pack . -o dist/qoder-1.0.0.zip
 
 提交代码或结束任务前，请逐项确认：
 - [ ] 所有修改均位于 `Kanadroute/` 内，未误改外层旧仓库或提交 `data/` 敏感文件。
-- [ ] 涉及后端或插件：`uv run pytest tests plugin-template/tests -v` 全部通过；若改动模板或新插件，已通过 `uv run kanadroute plugin validate <dir>`。
+- [ ] 涉及后端或插件：`uv run pytest tests -v` 全部通过；若改动模板或新插件，已通过 `uv run kanadroute plugin validate <dir>`。
 - [ ] 涉及前端：`pnpm run build`（`tsc -b && vite build`）返回 0，`shadcn/ui` 静态规则审计输出 `SHADCN_AUDIT_CLEAN`，且业务代码中 **0 处** `@/components/ui/select` 或 `@/components/ui/dialog` 导入。
 - [ ] 插件清单、行为日志标签与面向用户的 UI 文案均为中文，无新增旧版迁移代码。
 - [ ] 关键 UI 改动已在浏览器验证：明暗双主题对比度正常、长短页面与弹窗零挤压（`scrollbar-gutter: stable`）、侧边栏收起/展开平滑、零控制台错误、零未预期 `>= 400` 请求、无水平溢出。

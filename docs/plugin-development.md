@@ -1,8 +1,17 @@
 # Kanadroute 插件开发指南
 
-Kanadroute 采用微内核 + 声明式插件架构。无论是官方内置插件还是第三方远程上传插件，均遵循同一套 `kanadroute-sdk` 契约。
+Kanadroute 采用微内核 + 声明式插件架构。无论是官方内置插件还是第三方远程上传插件，均遵循同一套 `kanadroute-sdk` 契约。框架特性见 [plugin-framework.md](plugin-framework.md)。
 
-## 1. 目录结构
+官方启动模板已独立发布：[plugin-template.md](plugin-template.md)。
+
+## 1. 创建插件
+
+```powershell
+uv run kanadroute plugin new my-provider -o my-provider
+Set-Location my-provider
+```
+
+标准目录结构：
 
 ```text
 my-provider/
@@ -36,12 +45,15 @@ icon = "icon.svg"   # 也可写 Lucide 名称；放置 icon.png 等文件后侧�
 
 ## 3. 声明式 UI 扩展与侧边栏 Builtin 页面
 
-实现 `get_ui_schema() -> PluginUISchema` 即可**无需重编前端**获得原生 shadcn/ui 界面：
+实现 `get_ui_schema() -> PluginUISchema` 即可**无需重编前端**获得原生界面：
+
 - `auth_flows`：支持 `device_poll`、`loopback_callback`（含手动粘贴回调 URL）、`form`、`file_upload`。
 - `settings_sections`：自动在「插件中心 → 配置」抽屉中生成表单。
 - `account_actions`：自动在账号详情与批量工具栏生成按钮（如签到、探额、刷新）。
-- `builtin_pages`（**侧边栏专属工作台**）：声明 `BuiltinPageSpec` 并实现 `get_builtin_page_data(page_id, accounts) -> BuiltinPagePayload`，即可在左侧侧边栏 **`插件工作区`** 注册插件专属菜单（`/admin/p/{plugin_id}/{page_id}`），同时保留统一的「上游账号池」门户（`/admin/accounts`）。侧边栏默认显示插件自己的图标。完整参考见 `plugin-template/AGENT.md` 与 `plugin-template/docs/builtin-pages.md`。
+- `builtin_pages`（**侧边栏专属工作台**）：声明 `BuiltinPageSpec` 并实现 `get_builtin_page_data(page_id, accounts) -> BuiltinPagePayload`，即可在左侧侧边栏 **`插件工作区`** 注册插件专属菜单（`/admin/p/{plugin_id}/{page_id}`），同时保留统一的「上游账号池」门户（`/admin/accounts`）。侧边栏默认显示插件自己的图标。
 - `get_account_detail_sections()`：支持 `kv_grid`、`progress_bars`、`badge_list`、`table`、`alert` 面板。
+
+更完整的页面字段说明见模板仓库中的 `docs/builtin-pages.md`。
 
 ## 4. 验证、打包与热安装
 
@@ -51,4 +63,4 @@ uv run kanadroute plugin validate .
 uv run kanadroute plugin pack . -o dist/my-provider-1.0.0.zip
 ```
 
-登录控制台（Root 角色）→「插件中心」→「上传插件包」，拖入 `.zip` 即可免重启热加载！
+登录控制台（Root 角色）→「插件中心」→「上传插件包」，拖入 `.zip` 即可免重启热加载。

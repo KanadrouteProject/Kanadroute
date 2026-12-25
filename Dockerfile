@@ -21,7 +21,6 @@ COPY pyproject.toml uv.lock* ./
 COPY packages/ ./packages/
 COPY src/ ./src/
 COPY plugins/ ./plugins/
-COPY plugin-template/ ./plugin-template/
 COPY --from=web-builder /web/dist ./web/dist
 
 RUN uv sync --no-dev

@@ -51,8 +51,9 @@ kanadroute-sdk = { workspace = true }
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-testpaths = ["tests", "plugin-template/tests"]
+testpaths = ["tests"]
 pythonpath = ["src", "packages/kanadroute-sdk/src"]
+norecursedirs = ["fixtures"]
 
 [tool.ruff]
 line-length = 110

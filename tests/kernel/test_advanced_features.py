@@ -26,7 +26,7 @@ def _settings(tmp_path: Path) -> Settings:
 
 
 async def test_hot_upgrade_and_rollback_plugin(tmp_path: Path) -> None:
-    src_template = Path(__file__).resolve().parents[2] / "plugin-template"
+    src_template = Path(__file__).resolve().parents[2] / "tests/fixtures/my-provider"
     v1_dir = tmp_path / "tpl_v1"
     v2_dir = tmp_path / "tpl_v2"
     shutil.copytree(src_template, v1_dir)
@@ -67,7 +67,7 @@ async def test_fallback_chain_cascades_and_safe_422(tmp_path: Path) -> None:
             # 2. Login & upload template plugin
             await client.post("/api/auth/login", json={"username": "root", "password": "StrongPassword123!"})
             z = tmp_path / "tpl.zip"
-            pack_plugin_directory(Path(__file__).resolve().parents[2] / "plugin-template", z)
+            pack_plugin_directory(Path(__file__).resolve().parents[2] / "tests/fixtures/my-provider", z)
             await client.post("/api/plugins/upload", files={"file": ("tpl.zip", z.read_bytes(), "application/zip")})
 
             s = await client.post("/api/accounts/auth/my-provider/api_key/start", json={"alias": "FB", "token": "t"})
@@ -98,7 +98,7 @@ async def test_fallback_chain_cascades_and_safe_422(tmp_path: Path) -> None:
 
 async def test_remote_registry_sha256_verification(tmp_path: Path) -> None:
     z = tmp_path / "tpl.zip"
-    pack_plugin_directory(Path(__file__).resolve().parents[2] / "plugin-template", z)
+    pack_plugin_directory(Path(__file__).resolve().parents[2] / "tests/fixtures/my-provider", z)
     archive = z.read_bytes()
     good_sha = hashlib.sha256(archive).hexdigest()
 
@@ -274,7 +274,7 @@ async def test_no_hardcoded_models_and_scheduled_hot_sync(tmp_path: Path) -> Non
 
             # 3. Hot-upload template plugin: still 0 models before any account exists
             z = tmp_path / "tpl_hot.zip"
-            pack_plugin_directory(Path(__file__).resolve().parents[2] / "plugin-template", z)
+            pack_plugin_directory(Path(__file__).resolve().parents[2] / "tests/fixtures/my-provider", z)
             up = await client.post("/api/plugins/upload", files={"file": ("tpl_hot.zip", z.read_bytes(), "application/zip")})
             assert up.status_code == 200
             assert (await client.get("/api/admin/models/catalog")).json()["models"] == []
@@ -302,7 +302,7 @@ async def test_admin_user_edit_and_group_model_whitelist(tmp_path: Path) -> None
 
             # Load template plugin + account so live model exists
             z = tmp_path / "tpl_grp.zip"
-            pack_plugin_directory(Path(__file__).resolve().parents[2] / "plugin-template", z)
+            pack_plugin_directory(Path(__file__).resolve().parents[2] / "tests/fixtures/my-provider", z)
             await client.post("/api/plugins/upload", files={"file": ("tpl_grp.zip", z.read_bytes(), "application/zip")})
             s = await client.post("/api/accounts/auth/my-provider/api_key/start", json={"alias": "GrpAcc", "token": "t"})
             await client.get(f"/api/accounts/auth/my-provider/api_key/poll/{s.json()['session_id']}")
@@ -421,7 +421,7 @@ async def test_api_token_detailed_lifecycle_and_group_binding(tmp_path: Path) ->
 
             # Load template plugin + account so my-provider/demo-chat is live
             z = tmp_path / "tpl_tok.zip"
-            pack_plugin_directory(Path(__file__).resolve().parents[2] / "plugin-template", z)
+            pack_plugin_directory(Path(__file__).resolve().parents[2] / "tests/fixtures/my-provider", z)
             await client.post("/api/plugins/upload", files={"file": ("tpl_tok.zip", z.read_bytes(), "application/zip")})
             s = await client.post("/api/accounts/auth/my-provider/api_key/start", json={"alias": "TokAcc", "token": "t"})
             await client.get(f"/api/accounts/auth/my-provider/api_key/poll/{s.json()['session_id']}")
@@ -590,8 +590,8 @@ async def test_plugin_sidebar_navigation_and_builtin_pages(tmp_path: Path) -> No
                 assert nav_item["has_icon_image"] is True
                 assert nav_item["icon_url"]
 
-            # 2. Pack & hot-upload plugin-template (includes AGENT.md and docs/)
-            tpl_dir = Path(__file__).resolve().parents[2] / "plugin-template"
+            # 2. Pack & hot-upload tests/fixtures/my-provider (includes AGENT.md and docs/)
+            tpl_dir = Path(__file__).resolve().parents[2] / "tests/fixtures/my-provider"
             assert (tpl_dir / "AGENT.md").is_file()
             assert (tpl_dir / "docs" / "builtin-pages.md").is_file()
             z = tmp_path / "tpl_builtin.zip"

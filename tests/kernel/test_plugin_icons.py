@@ -14,7 +14,7 @@ from kanadroute_sdk import PluginManifest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PLUGINS_ROOT = REPO_ROOT / "plugins"
-TEMPLATE_DIR = REPO_ROOT / "plugin-template"
+TEMPLATE_DIR = REPO_ROOT / "tests" / "fixtures" / "my-provider"
 
 # 1x1 PNG
 _PNG_1X1 = (

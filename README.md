@@ -11,6 +11,7 @@
   - Anthropic Messages API (`/v1/messages`, `/v1/messages/count_tokens`)
   - 单账号直连 (`/v1/a/{plugin_id}/{account_id}/*`)
 - **插件可自带展示图标**：支持 png / svg / webp / jpg / gif / ico 等常见图片格式；插件工作区侧边栏默认显示该插件图标。
+- **独立插件模板仓库**：[kanadroute-plugin-template](https://github.com/KanadrouteProject/kanadroute-plugin-template)。文档见 [docs/](docs/README.md)。
 - **内置四大官方插件（无损整合，并分别发布独立示例仓库）**：
   - `codearts`（华为云码道 `SDK-HMAC-SHA256`、PKCE `SHA-256` + ES256 DPoP、自定义工具桥接、会话上限退避、二阶段签到）
   - `qoder`（Qoder CN `COSY` 加密签名、严格单次刷新锁防令牌族吊销、多桶配额、每日 10:00 签到）
@@ -39,7 +40,10 @@ uv run kanadroute serve --port 8000
 ## 常用 CLI
 
 ```powershell
-uv run kanadroute plugin new my-api          # 基于模板创建新插件
+uv run kanadroute plugin new my-api          # 从独立模板仓库创建新插件
 uv run kanadroute plugin validate <dir>      # 清单校验 + 隔离子进程导入预检
 uv run kanadroute plugin pack <dir>          # 打包为可上传的 .zip 并输出 SHA-256
 ```
+
+更多说明见 [docs/README.md](docs/README.md)。
+
