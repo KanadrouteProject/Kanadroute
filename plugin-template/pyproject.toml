@@ -1,0 +1,19 @@
+[project]
+name = "my-provider-plugin"
+version = "1.0.0"
+description = "Kanadroute provider plugin template"
+requires-python = ">=3.12"
+dependencies = [
+    "kanadroute-sdk>=1.0.0",
+]
+
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/my_provider_plugin"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+pythonpath = ["src"]

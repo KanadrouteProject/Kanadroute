@@ -1,0 +1,18 @@
+services:
+  kanadroute:
+    build: .
+    container_name: kanadroute
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      KANADROUTE_HOST: "0.0.0.0"
+      KANADROUTE_PORT: "8000"
+      KANADROUTE_DATA_DIR: "/app/data"
+      KANADROUTE_ALLOW_UV_INSTALL: "true"
+      KANADROUTE_METRICS_PUBLIC: "false"
+      # Optional: pre-seed root account on first startup
+      # KANADROUTE_ROOT_USERNAME: "admin"
+      # KANADROUTE_ROOT_PASSWORD: "change-me-strong-password"
+    volumes:
+      - ./data:/app/data

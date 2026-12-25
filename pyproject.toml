@@ -1,0 +1,59 @@
+[project]
+name = "kanadroute"
+version = "1.0.0"
+description = "Unified microkernel 2OAPI gateway with multi-user RBAC, hot-pluggable provider plugins, and New-API style shadcn/ui console."
+requires-python = ">=3.12"
+dependencies = [
+    "kanadroute-sdk",
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "httpx[http2]>=0.27.2",
+    "pydantic>=2.9.0",
+    "pydantic-settings>=2.6.0",
+    "sqlalchemy[asyncio]>=2.0.35",
+    "aiosqlite>=0.20.0",
+    "alembic>=1.14.0",
+    "cryptography>=43.0.0",
+    "argon2-cffi>=23.1.0",
+    "PyJWT>=2.9.0",
+    "python-multipart>=0.0.9",
+    "apscheduler>=3.10.4,<4",
+    "tzdata>=2024.1",
+    "anyio>=4.6.0",
+    "tomli-w>=1.1.0",
+    "prometheus-client>=0.21.0",
+    "packaging>=24.1",
+]
+
+[project.scripts]
+kanadroute = "kanadroute.__main__:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "ruff>=0.7.0",
+]
+
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/kanadroute"]
+
+[tool.uv.workspace]
+members = ["packages/kanadroute-sdk"]
+
+[tool.uv.sources]
+kanadroute-sdk = { workspace = true }
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests", "plugin-template/tests"]
+pythonpath = ["src", "packages/kanadroute-sdk/src"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"

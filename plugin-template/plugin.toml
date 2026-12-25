@@ -1,0 +1,16 @@
+[plugin]
+id = "my-provider"
+name = "My Provider"
+version = "1.0.0"
+sdk_version = ">=1.0,<2.0"
+author = "Kanadroute"
+description = "官方插件开发启动模板，完整演示 Kanadroute SDK 生命周期钩子、声明式 UI 配置、流式推理模拟、每日签到与额度查询。"
+homepage = "https://github.com/kanadroute/kanadroute"
+entry_point = "my_provider_plugin.plugin:MyProviderPlugin"
+python_package_dir = "src"
+capabilities = ["chat", "streaming", "tools", "reasoning", "oauth", "quota", "checkin", "scheduled_jobs"]
+dependencies = []
+regions = ["default"]
+failover_default = true
+pool_strategy_default = "weighted"
+icon = "icon.svg"
