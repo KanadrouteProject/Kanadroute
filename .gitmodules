@@ -1,0 +1,12 @@
+[submodule "plugins/qoder"]
+	path = plugins/qoder
+	url = https://github.com/KanadrouteProject/kanadroute-plugin-qoder.git
+[submodule "plugins/codearts"]
+	path = plugins/codearts
+	url = https://github.com/KanadrouteProject/kanadroute-plugin-codearts.git
+[submodule "plugins/trae"]
+	path = plugins/trae
+	url = https://github.com/KanadrouteProject/kanadroute-plugin-trae.git
+[submodule "plugins/workbuddy"]
+	path = plugins/workbuddy
+	url = https://github.com/KanadrouteProject/kanadroute-plugin-workbuddy.git

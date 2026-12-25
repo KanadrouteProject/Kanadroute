@@ -23,7 +23,7 @@ Kanadroute/
 │   ├── kernel/                     # 插件管理器、热装校验器、并发/粘性/调度/计费/告警/Prometheus/Registry
 │   ├── security/                   # keystore、password、session、redact、rbac
 │   └── __main__.py                 # CLI 入口（serve / plugin new|validate|pack）
-├── plugins/                        # 4 个官方内置插件（codearts / qoder / trae / workbuddy）
+├── plugins/                        # 官方内置插件 submodule（codearts / qoder / trae / workbuddy）
 ├── web/                            # React 19 + Tailwind v4 + shadcn/ui 前端控制台
 │   ├── components.json             # shadcn/ui 配置（radix-nova / lucide / Tailwind v4）
 │   └── src/
@@ -61,6 +61,9 @@ Kanadroute/
 > **Windows PowerShell 5.1 提示**：禁止使用 `&&` 或 `||` 串联命令，请使用 `;` 并显式检查 `$LASTEXITCODE`。
 
 ```powershell
+# 0. 初始化官方 builtin 插件 submodule
+git submodule update --init --recursive
+
 # 1. 启动开发服务（在 Kanadroute/ 下执行）
 uv run kanadroute serve --host 127.0.0.1 --port 8080
 
@@ -307,7 +310,7 @@ class MyProviderConfig(BaseModel):
 
 ## 5. 内置官方插件参考矩阵与工程避坑清单
 
-开发新插件遇到同类问题时，可直接对照现有 4 个官方插件实现。这些示例插件同时作为独立仓库发布，便于单独克隆、打包与热上传：
+开发新插件遇到同类问题时，可直接对照现有 4 个官方插件实现。这些示例插件以 Git submodule 挂在主仓库 `plugins/` 下，同时作为独立仓库发布，便于单独克隆、打包与热上传。克隆后执行 `git submodule update --init --recursive`：
 
 | 插件 | 主仓库目录 | 独立示例仓库 | 可参考的典型模式 |
 | --- | --- | --- | --- |
@@ -319,7 +322,7 @@ class MyProviderConfig(BaseModel):
 主仓库地址：[KanadrouteProject/Kanadroute](https://github.com/KanadrouteProject/Kanadroute)。
 
 ### 5.1 示例插件用法
-四个示例插件既随主仓库内置，也可从独立仓库获取后打包安装：
+四个示例插件以 Git submodule 挂在主仓库 `plugins/` 下，也可从独立仓库获取后打包安装：
 
 ```powershell
 # 1. 克隆独立示例插件仓库
@@ -334,7 +337,7 @@ uv run kanadroute plugin pack . -o dist/qoder-1.0.0.zip
 随后以 `Root` 登录控制台 →「插件中心」→「上传插件包 (.zip)」。热加载成功后：
 - 左侧 **`插件工作区`** 会出现该插件菜单，并默认显示插件自带图标；
 - 「上游账号池」仍可统一管理该插件账号；
-- 也可直接把独立仓库目录放到主仓库 `plugins/` 下作为内置插件加载。
+- 官方内置插件目录是 Git submodule，分别指向对应独立仓库；也可把其他独立仓库目录放到主仓库 `plugins/` 下作为内置插件加载。
 - 官方内置插件在 `plugin.toml` 的 `homepage` 中链接到各自独立远程仓库；插件中心提供「简介」按钮读取 `README.md` 并以 Markdown 渲染。
 - 已放入 `plugins/` 但依赖尚未安装的插件仍会显示在插件中心，Root 可点击「安装依赖」把缺失包安装到该插件的 `.deps/`，无需改动主仓库 `pyproject.toml`。
 

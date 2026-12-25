@@ -131,6 +131,14 @@ class PluginManager:
     async def _sync_builtin_records(self) -> None:
         if not self.builtin_dir.is_dir():
             return
+        for plugin_id in ("qoder", "codearts", "trae", "workbuddy"):
+            plugin_dir = self.builtin_dir / plugin_id
+            if not (plugin_dir / "plugin.toml").is_file():
+                logger.warning(
+                    "Builtin plugin '%s' is missing from %s. Run: git submodule update --init --recursive",
+                    plugin_id,
+                    plugin_dir,
+                )
         for child in sorted(self.builtin_dir.iterdir()):
             manifest_file = child / "plugin.toml"
             if not child.is_dir() or not manifest_file.is_file():

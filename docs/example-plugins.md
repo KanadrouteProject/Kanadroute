@@ -1,6 +1,14 @@
 # 官方示例插件
 
-四个示例插件随主仓库内置，同时作为独立仓库发布，便于单独克隆、打包和热上传。
+四个示例插件以 Git submodule 形式挂在主仓库 `plugins/` 下，同时作为独立仓库发布，便于单独克隆、打包和热上传。
+
+克隆主仓库时请带上 submodule：
+
+```powershell
+git clone --recurse-submodules https://github.com/KanadrouteProject/Kanadroute.git
+# 若已经克隆，可再执行：
+git submodule update --init --recursive
+```
 
 | 插件 | 独立仓库 | 说明 |
 | --- | --- | --- |
