@@ -8,6 +8,7 @@ import {
   SearchIcon,
   Settings2Icon,
   StopCircleIcon,
+  UploadIcon,
   UsersIcon,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -56,6 +57,10 @@ import {
 } from '@/components/plugins/AccountCardGrid'
 import { AccountDetailMetaFields } from '@/components/plugins/AccountDetailMetaFields'
 import { ActionFollowUpSheet, ActionInputSheet } from '@/components/plugins/ActionFollowUpSheet'
+import {
+  CredentialImportSheet,
+  getImportFormatsForPlugin,
+} from '@/components/plugins/CredentialImportSheet'
 import { PluginAuthWizard } from '@/components/plugins/PluginAuthWizard'
 import { PluginDetailSections } from '@/components/plugins/PluginDetailSections'
 import { SchemaFormRenderer } from '@/components/plugins/SchemaFormRenderer'
@@ -98,6 +103,8 @@ export function PluginBuiltinPage() {
 
   // Auth wizard & Account Detail sheet
   const [wizardOpen, setWizardOpen] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
+  const [importReauthTarget, setImportReauthTarget] = useState<AccountDTO | null>(null)
   const [reauthTarget, setReauthTarget] = useState<AccountDTO | null>(null)
   const [detailAccount, setDetailAccount] = useState<AccountDTO | null>(null)
   const [detailSections, setDetailSections] = useState<DetailSection[]>([])
@@ -370,6 +377,8 @@ export function PluginBuiltinPage() {
   }
 
   const { plugin, page, payload, accounts, summary } = data
+  const hasImportFormat = getImportFormatsForPlugin(plugin).length > 0
+  const canReauthImport = getImportFormatsForPlugin(plugin, { reauthOnly: true }).length > 0
   const regions = (plugin.manifest.regions ?? []).filter(Boolean)
   const healthPct = summary.total > 0 ? Math.round((summary.healthy / summary.total) * 100) : 0
   const columns = page.columns ?? []
@@ -422,6 +431,19 @@ export function PluginBuiltinPage() {
             {loading ? <Spinner data-icon="inline-start" /> : <RefreshCwIcon data-icon="inline-start" />}
             刷新
           </Button>
+          {page.kind === 'accounts' && hasImportFormat && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setImportReauthTarget(null)
+                setImportOpen(true)
+              }}
+            >
+              <UploadIcon data-icon="inline-start" />
+              导入凭据
+            </Button>
+          )}
           {page.kind === 'accounts' && (
             <Button
               size="sm"
@@ -656,9 +678,26 @@ export function PluginBuiltinPage() {
         plugins={[plugin]}
         defaultPluginId={plugin.id}
         reauthAccountId={reauthTarget?.id}
+        reauthAccount={reauthTarget}
         onSuccess={() => {
           void load()
           void refreshPluginNav()
+        }}
+      />
+
+      {/* Scoped Credential Import Sheet */}
+      <CredentialImportSheet
+        open={importOpen}
+        onOpenChange={setImportOpen}
+        plugins={[plugin]}
+        lockedPluginId={plugin.id}
+        reauthAccount={importReauthTarget}
+        onSuccess={() => {
+          void load()
+          void refreshPluginNav()
+          if (detailAccount && importReauthTarget?.id === detailAccount.id) {
+            void openDetail(detailAccount)
+          }
         }}
       />
 
@@ -706,6 +745,19 @@ export function PluginBuiltinPage() {
                 >
                   {detailAccount.manual_disabled ? '恢复' : '手动禁用'}
                 </Button>
+                {canReauthImport && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setImportReauthTarget(detailAccount)
+                      setImportOpen(true)
+                    }}
+                  >
+                    <UploadIcon data-icon="inline-start" />
+                    导入替换凭据
+                  </Button>
+                )}
                 {plugin.ui_schema?.supports_export && (
                   <Button size="sm" variant="outline" asChild>
                     <a href={`/api/accounts/${detailAccount.id}/export`}>

@@ -260,11 +260,33 @@ export interface PluginBuiltinPageResponse {
   }
 }
 
+export interface CredentialImportFormat {
+  id: string
+  label: string
+  description?: string
+  input_mode: 'file_or_paste' | 'file_only' | 'paste_only' | 'form'
+  content_format: 'json' | 'text'
+  accept?: string
+  multiple?: boolean
+  supports_reauth?: boolean
+  regions: string[]
+  fields: FieldHint[]
+  placeholder?: string
+  example?: string
+}
+
+export interface ImportAccountsResponse {
+  imported: number
+  failed?: number
+  accounts: AccountDTO[]
+  errors?: Array<{ index?: number; alias?: string; error: string }>
+}
+
 export interface PluginUISchema {
   auth_flows: AuthFlowSpec[]
   account_actions: AccountActionSpec[]
   settings_sections: SettingsSectionSpec[]
-  import_formats: AuthFlowSpec[]
+  import_formats: CredentialImportFormat[]
   supports_export: boolean
   builtin_pages?: BuiltinPageSpec[]
 }

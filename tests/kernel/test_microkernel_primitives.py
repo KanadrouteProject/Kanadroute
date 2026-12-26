@@ -33,6 +33,7 @@ from kanadroute_sdk import (
     CanonicalChatRequest,
     ConcurrencyBucket,
     ConcurrencyPolicy,
+    CredentialImportFormat,
     FieldHint,
     ImportedAccountBundle,
     ModelDescriptor,
@@ -45,6 +46,7 @@ from kanadroute_sdk import (
     UpstreamError,
     UpstreamErrorKind,
     UsageData,
+    extract_import_json_documents,
 )
 
 
@@ -532,3 +534,229 @@ def test_compatibility_checks_reject_incompatible_sdk_or_kernel(tmp_path: Path) 
         min_kernel_version="1.1.0",
     )
     check_plugin_compatibility(good_manifest)
+
+
+class _ImportTestPlugin(ProviderPlugin):
+    def get_ui_schema(self) -> PluginUISchema:
+        return PluginUISchema(
+            import_formats=[
+                CredentialImportFormat(
+                    id="cred_json",
+                    label="导入凭据 JSON",
+                    description="支持上传文件或粘贴 JSON",
+                    input_mode="file_or_paste",
+                    content_format="json",
+                    accept=".json",
+                    multiple=True,
+                    supports_reauth=True,
+                    regions=["r1", "r2"],
+                ),
+                CredentialImportFormat(
+                    id="no_reauth_json",
+                    label="仅新增导入",
+                    input_mode="paste_only",
+                    supports_reauth=False,
+                ),
+                AuthFlowSpec(
+                    id="legacy_fmt",
+                    label="旧版格式",
+                    kind="file_upload",
+                    accept=".json",
+                ),
+            ],
+            supports_export=True,
+        )
+
+    def validate_account_bundle(
+        self,
+        bundle: ImportedAccountBundle,
+        existing_accounts: list[AccountContext],
+        *,
+        target_account_id: str | None = None,
+    ) -> None:
+        if bundle.secrets.get("token") == "banned":
+            raise ValueError("被拒绝的凭据")
+        super().validate_account_bundle(
+            bundle, existing_accounts, target_account_id=target_account_id
+        )
+
+    async def import_account(self, format_id: str, payload: dict[str, Any]) -> list[ImportedAccountBundle]:
+        docs = extract_import_json_documents(payload)
+        items: list[dict[str, Any]] = []
+        for doc in docs:
+            if isinstance(doc, list):
+                items.extend(x for x in doc if isinstance(x, dict))
+            elif isinstance(doc, dict):
+                items.append(doc)
+        bundles: list[ImportedAccountBundle] = []
+        for item in items:
+            tok = str(item.get("token") or "").strip()
+            if not tok:
+                continue
+            bundles.append(
+                ImportedAccountBundle(
+                    external_uid=str(item.get("uid") or "").strip() or None,
+                    region=str(item.get("region") or payload.get("region") or "r1"),
+                    alias=str(item.get("alias") or item.get("uid") or "imported"),
+                    kind="oauth",
+                    secrets={"token": tok},
+                )
+            )
+        return bundles
+
+    async def fetch_models(self, account: AccountContext | None, *, region: str = "default", force: bool = False):
+        return []
+
+    async def prepare_request(self, account: AccountContext, req: CanonicalChatRequest) -> PreparedRequest:
+        return PreparedRequest(url="mock://imp", method="POST", body={}, model_id=req.model)
+
+    async def stream_chat(self, account: AccountContext, prepared: PreparedRequest) -> AsyncIterator[StreamEvent]:
+        yield StreamEvent(kind=StreamEventKind.FINISH, finish_reason="stop", usage=UsageData())
+        yield StreamEvent(kind=StreamEventKind.DONE)
+
+
+async def test_credential_import_endpoint_full_lifecycle(tmp_path: Path) -> None:
+    app = create_app(_bare_settings(tmp_path))
+    async with app.router.lifespan_context(app):
+        kernel = app.state.kernel
+        manifest = PluginManifest(
+            id="synth-imp",
+            name="Synth Import",
+            version="1.0.0",
+            entry_point="synth_imp:Plugin",
+            sdk_version=">=1.2,<2.0",
+            min_kernel_version="1.2.0",
+        )
+        plugin = _ImportTestPlugin(manifest)
+        rt, ctx = _make_primitive_runtime(kernel, plugin, tmp_path)
+        await plugin.on_load(ctx)
+        async with kernel.db.session() as session:
+            session.add(
+                PluginRecord(
+                    id="synth-imp",
+                    name="Synth Import",
+                    version="1.0.0",
+                    source="builtin",
+                    install_path=str(tmp_path),
+                    enabled=True,
+                    status="active",
+                    manifest_json=manifest.model_dump(mode="json"),
+                )
+            )
+            await session.commit()
+        kernel.registry.set(rt)
+
+        try:
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+                await client.post("/api/auth/login", json={"username": "root", "password": "StrongPassword123!"})
+
+                # Legacy AuthFlowSpec coerced into CredentialImportFormat in /api/plugins
+                plugins_resp = await client.get("/api/plugins")
+                assert plugins_resp.status_code == 200
+                p_dto = next(p for p in plugins_resp.json()["plugins"] if p["id"] == "synth-imp")
+                legacy_fmt = next(f for f in p_dto["ui_schema"]["import_formats"] if f["id"] == "legacy_fmt")
+                assert legacy_fmt["input_mode"] == "file_or_paste"
+                assert legacy_fmt["multiple"] is True
+
+                # Unknown format rejected with 404
+                bad_fmt = await client.post("/api/accounts/synth-imp/import/unknown_fmt", json={"token": "x"})
+                assert bad_fmt.status_code == 404
+
+                # Multipart single file upload
+                r_single = await client.post(
+                    "/api/accounts/synth-imp/import/cred_json",
+                    files=[("files", ("one.json", json.dumps({"uid": "u1", "alias": "一号", "token": "t1"}), "application/json"))],
+                    data={"region": "r2"},
+                )
+                assert r_single.status_code == 200, r_single.text
+                body1 = r_single.json()
+                assert body1["imported"] == 1 and body1["failed"] == 0
+                acc1_id = body1["accounts"][0]["id"]
+                assert body1["accounts"][0]["region"] == "r2"
+
+                # Multipart multi-file upload with partial failure
+                r_batch = await client.post(
+                    "/api/accounts/synth-imp/import/cred_json",
+                    files=[
+                        ("files", ("good.json", json.dumps({"uid": "u2", "alias": "好号", "token": "t2"}), "application/json")),
+                        ("files", ("bad.json", json.dumps({"uid": "u3", "alias": "坏号", "token": "banned"}), "application/json")),
+                    ],
+                )
+                assert r_batch.status_code == 200, r_batch.text
+                b_json = r_batch.json()
+                assert b_json["imported"] == 1
+                assert b_json["failed"] == 1
+                assert b_json["errors"][0]["alias"] == "坏号"
+
+                # Paste JSON via raw_text
+                r_paste = await client.post(
+                    "/api/accounts/synth-imp/import/cred_json",
+                    json={"raw_text": json.dumps({"uid": "u4", "alias": "粘贴号", "token": "t4"}), "region": "r1"},
+                )
+                assert r_paste.status_code == 200, r_paste.text
+                assert r_paste.json()["imported"] == 1
+
+                # Legacy raw JSON array
+                r_arr = await client.post(
+                    "/api/accounts/synth-imp/import/cred_json",
+                    json=[{"uid": "u5", "alias": "数组号", "token": "t5"}],
+                )
+                assert r_arr.status_code == 200, r_arr.text
+                assert r_arr.json()["imported"] == 1
+
+                # Empty bundles -> 400
+                r_empty = await client.post("/api/accounts/synth-imp/import/cred_json", json={"uid": "u-no-tok"})
+                assert r_empty.status_code == 400
+
+                # Invalid JSON file -> 400 and never echoes secret text
+                r_invalid = await client.post(
+                    "/api/accounts/synth-imp/import/cred_json",
+                    files=[("files", ("broken.json", "{SUPER_SECRET_DO_NOT_ECHO", "application/json"))],
+                )
+                assert r_invalid.status_code == 400
+                assert "SUPER_SECRET_DO_NOT_ECHO" not in r_invalid.text
+                assert "broken.json" in r_invalid.text
+
+                # Mark u1 reauth_required, then verify reauth import checks & recovery
+                await kernel.account_store.mutate(acc1_id, lambda a: setattr(a, "reauth_required", True))
+                before = await kernel.account_store.get(acc1_id)
+                assert before is not None and before.reauth_required is True
+
+                # Format without supports_reauth -> 400
+                r_no_reauth = await client.post(
+                    "/api/accounts/synth-imp/import/no_reauth_json",
+                    json={"raw_text": json.dumps({"uid": "u1", "token": "t1-new"}), "reauth_account_id": acc1_id},
+                )
+                assert r_no_reauth.status_code == 400
+
+                # Multiple records for single reauth -> 400
+                r_multi_reauth = await client.post(
+                    "/api/accounts/synth-imp/import/cred_json",
+                    json={
+                        "data": [{"uid": "u1", "token": "a"}, {"uid": "u1", "token": "b"}],
+                        "reauth_account_id": acc1_id,
+                    },
+                )
+                assert r_multi_reauth.status_code == 400
+
+                # Mismatched external_uid -> 409
+                r_mismatch = await client.post(
+                    "/api/accounts/synth-imp/import/cred_json",
+                    json={"raw_text": json.dumps({"uid": "other-uid", "token": "t-other"}), "reauth_account_id": acc1_id},
+                )
+                assert r_mismatch.status_code == 409
+
+                # Valid reauth import clears reauth_required and bumps cred_generation
+                r_reauth = await client.post(
+                    "/api/accounts/synth-imp/import/cred_json",
+                    json={"raw_text": json.dumps({"uid": "u1", "token": "t1-new"}), "reauth_account_id": acc1_id},
+                )
+                assert r_reauth.status_code == 200, r_reauth.text
+                after = await kernel.account_store.get(acc1_id)
+                assert after is not None
+                assert after.reauth_required is False
+                assert after.cred_generation == before.cred_generation + 1
+                assert after.secrets["token"] == "t1-new"
+        finally:
+            await plugin.on_unload()
+            await rt.http_client.aclose()

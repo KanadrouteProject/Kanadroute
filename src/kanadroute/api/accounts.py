@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from datetime import datetime, timezone
 from typing import Any
@@ -10,12 +11,16 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from kanadroute_sdk import ImportedAccountBundle
 from pydantic import BaseModel
+from starlette.datastructures import UploadFile
 
 from ..db.models import User
 from ..kernel.account_store import StoredAccount
 from ..security.rbac import require_admin
 
 router = APIRouter(prefix="/api/accounts", tags=["accounts"])
+
+_MAX_IMPORT_FILES = 50
+_MAX_IMPORT_BYTES = 10 * 1024 * 1024  # 10 MiB
 
 
 class ManualStatusBody(BaseModel):
@@ -515,6 +520,137 @@ async def cancel_auth_flow(
 # --- Import / Export ---
 
 
+def _parse_json_strict(text: str, *, label: str) -> Any:
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{label}不是有效的 JSON（第 {exc.lineno} 行第 {exc.colno} 列）",
+        ) from None
+
+
+async def _parse_import_request(request: Request, *, content_format: str) -> dict[str, Any]:
+    content_type = (request.headers.get("content-type") or "").lower()
+    if content_type.startswith("multipart/form-data"):
+        form = await request.form()
+        raw_uploads: list[UploadFile] = []
+        seen_ids: set[int] = set()
+        for field_name in ("files", "file"):
+            for item in form.getlist(field_name):
+                if isinstance(item, UploadFile) and id(item) not in seen_ids:
+                    seen_ids.add(id(item))
+                    raw_uploads.append(item)
+
+        if len(raw_uploads) > _MAX_IMPORT_FILES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"单次最多上传 {_MAX_IMPORT_FILES} 个凭据文件",
+            )
+
+        total_bytes = 0
+        parsed_files: list[dict[str, Any]] = []
+        for idx, upload in enumerate(raw_uploads):
+            filename = (upload.filename or f"file-{idx + 1}").strip() or f"file-{idx + 1}"
+            raw_bytes = await upload.read(_MAX_IMPORT_BYTES + 1)
+            total_bytes += len(raw_bytes)
+            if total_bytes > _MAX_IMPORT_BYTES:
+                raise HTTPException(
+                    status_code=400,
+                    detail="上传凭据文件总大小超过 10 MiB 限制",
+                )
+            try:
+                text = raw_bytes.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"文件「{filename}」不是有效的 UTF-8 文本",
+                ) from None
+            if not text.strip():
+                raise HTTPException(status_code=400, detail=f"文件「{filename}」内容为空")
+            entry: dict[str, Any] = {"filename": filename, "content": text}
+            if content_format == "json":
+                entry["data"] = _parse_json_strict(text, label=f"文件「{filename}」")
+            parsed_files.append(entry)
+
+        def _form_str(key: str) -> str:
+            val = form.get(key)
+            return val.strip() if isinstance(val, str) else ""
+
+        raw_text = _form_str("raw_text")
+        region = _form_str("region") or None
+        reauth_account_id = _form_str("reauth_account_id") or None
+        params_raw = _form_str("params")
+        params_dict: dict[str, Any] = {}
+        if params_raw:
+            parsed_params = _parse_json_strict(params_raw, label="附加参数")
+            if not isinstance(parsed_params, dict):
+                raise HTTPException(status_code=400, detail="附加参数必须是 JSON 对象")
+            params_dict = parsed_params
+
+        payload: dict[str, Any] = {
+            "files": parsed_files,
+            "raw_text": raw_text,
+            "region": region,
+            "reauth_account_id": reauth_account_id,
+            "params": params_dict,
+        }
+        if raw_text and not parsed_files and content_format == "json":
+            payload["data"] = _parse_json_strict(raw_text, label="粘贴内容")
+        return payload
+
+    raw_bytes = await request.body()
+    if len(raw_bytes) > _MAX_IMPORT_BYTES:
+        raise HTTPException(status_code=400, detail="导入载荷大小超过 10 MiB 限制")
+    try:
+        raw_text_body = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise HTTPException(status_code=400, detail="导入载荷不是有效的 UTF-8 文本") from None
+    raw_body = _parse_json_strict(raw_text_body, label="请求体")
+
+    if isinstance(raw_body, list):
+        return {"data": raw_body}
+    if not isinstance(raw_body, dict):
+        raise HTTPException(status_code=400, detail="导入载荷必须是 JSON 对象或数组")
+
+    payload = dict(raw_body)
+    files_field = payload.get("files")
+    if isinstance(files_field, list) and content_format == "json":
+        if len(files_field) > _MAX_IMPORT_FILES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"单次最多导入 {_MAX_IMPORT_FILES} 个凭据文件",
+            )
+        normalized_files: list[Any] = []
+        for idx, item in enumerate(files_field):
+            if (
+                isinstance(item, dict)
+                and isinstance(item.get("content"), str)
+                and item.get("data") is None
+            ):
+                filename = str(item.get("filename") or f"file-{idx + 1}").strip() or f"file-{idx + 1}"
+                text = item["content"]
+                if not text.strip():
+                    raise HTTPException(status_code=400, detail=f"文件「{filename}」内容为空")
+                copied = dict(item)
+                copied["data"] = _parse_json_strict(text, label=f"文件「{filename}」")
+                normalized_files.append(copied)
+            else:
+                normalized_files.append(item)
+        payload["files"] = normalized_files
+
+    raw_text = payload.get("raw_text")
+    if (
+        isinstance(raw_text, str)
+        and raw_text.strip()
+        and not payload.get("files")
+        and payload.get("data") is None
+        and content_format == "json"
+    ):
+        payload["data"] = _parse_json_strict(raw_text.strip(), label="粘贴内容")
+    return payload
+
+
 @router.post("/{plugin_id}/import/{format_id}")
 async def import_accounts(
     plugin_id: str,
@@ -524,25 +660,112 @@ async def import_accounts(
 ):
     kernel = request.app.state.kernel
     rt = kernel.registry.get(plugin_id)
-    if rt is None:
-        raise HTTPException(status_code=404, detail=f"Plugin '{plugin_id}' not active")
-    try:
-        payload = await request.json()
-    except Exception:
-        raise HTTPException(status_code=400, detail="Invalid JSON payload")
+    if rt is None or rt.status != "active":
+        raise HTTPException(status_code=404, detail=f"插件 '{plugin_id}' 未加载或未启用")
+
+    ui_schema = rt.get_ui_schema()
+    fmt_spec = next((f for f in ui_schema.import_formats if f.id == format_id), None)
+    if ui_schema.import_formats and fmt_spec is None:
+        raise HTTPException(status_code=404, detail=f"插件不支持导入格式 '{format_id}'")
+
+    content_format = fmt_spec.content_format if fmt_spec else "json"
+    payload = await _parse_import_request(request, content_format=content_format)
+
+    reauth_raw = request.query_params.get("reauth_account_id") or payload.get("reauth_account_id")
+    reauth_account_id = str(reauth_raw).strip() if reauth_raw else ""
+    target: StoredAccount | None = None
+    if reauth_account_id:
+        if fmt_spec is not None and not fmt_spec.supports_reauth:
+            raise HTTPException(status_code=400, detail="该导入格式不支持重新授权已有账号")
+        target = await kernel.account_store.get(reauth_account_id, plugin_id=plugin_id)
+        if target is None:
+            raise HTTPException(status_code=404, detail="目标账号不存在")
+
     try:
         bundles = await rt.instance.import_account(format_id, payload)
     except NotImplementedError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except Exception as exc:
+    except HTTPException:
+        raise
+    except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception:
+        raise HTTPException(status_code=400, detail="解析导入凭据失败，请检查凭据格式是否正确") from None
 
-    saved = []
-    for bundle in bundles:
-        acc = await _upsert_account_bundle(kernel, plugin_id, bundle)
-        saved.append(_account_dto(acc, kernel))
+    if not bundles:
+        raise HTTPException(status_code=400, detail="未在导入内容中解析到有效账号凭据")
+
+    if target is not None:
+        if len(bundles) != 1:
+            raise HTTPException(status_code=400, detail="重新导入单个账号凭据时仅允许包含 1 条账号记录")
+        bundle = bundles[0]
+        if target.external_uid and bundle.external_uid and target.external_uid != bundle.external_uid:
+            raise HTTPException(
+                status_code=409,
+                detail="导入凭据中的账号标识与目标账号不一致，已拒绝覆盖",
+            )
+        acc = await _upsert_account_bundle(
+            kernel, plugin_id, bundle, reauth_account_id=target.id
+        )
+        return {
+            "imported": 1,
+            "failed": 0,
+            "accounts": [_account_dto(acc, kernel)],
+            "errors": [],
+        }
+
+    if len(bundles) == 1:
+        acc = await _upsert_account_bundle(kernel, plugin_id, bundles[0])
+        return {
+            "imported": 1,
+            "failed": 0,
+            "accounts": [_account_dto(acc, kernel)],
+            "errors": [],
+        }
+
+    saved: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
+    first_error_status: int | None = None
+    first_error_detail: str | None = None
+    for idx, bundle in enumerate(bundles):
+        label = bundle.alias or bundle.external_uid or f"#{idx + 1}"
+        try:
+            acc = await _upsert_account_bundle(kernel, plugin_id, bundle)
+            saved.append(_account_dto(acc, kernel))
+        except HTTPException as exc:
+            detail = str(exc.detail)
+            if first_error_status is None:
+                first_error_status = exc.status_code
+                first_error_detail = detail
+            errors.append({"index": idx, "alias": label, "error": detail})
+        except ValueError as exc:
+            detail = str(exc)
+            if first_error_status is None:
+                first_error_status = 400
+                first_error_detail = detail
+            errors.append({"index": idx, "alias": label, "error": detail})
+
+    if not saved:
+        raise HTTPException(
+            status_code=first_error_status if first_error_status == 409 else 400,
+            detail=first_error_detail or "所有导入记录均未通过校验",
+        )
+
     kernel._model_cache.pop(plugin_id, None)
-    return {"imported": len(saved), "accounts": saved}
+    await kernel.plugin_logs.record(
+        plugin_id,
+        "auth.import",
+        f"批量导入凭据完成：成功 {len(saved)} 条，失败 {len(errors)} 条",
+        level="warning" if errors else "info",
+        status="ok",
+        detail={"format_id": format_id, "imported": len(saved), "failed": len(errors)},
+    )
+    return {
+        "imported": len(saved),
+        "failed": len(errors),
+        "accounts": saved,
+        "errors": errors,
+    }
 
 
 @router.get("/{account_id}/export")

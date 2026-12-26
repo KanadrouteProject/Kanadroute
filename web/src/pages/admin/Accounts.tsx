@@ -4,6 +4,7 @@ import {
   PlusIcon,
   RefreshCwIcon,
   StopCircleIcon,
+  UploadIcon,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
@@ -34,6 +35,10 @@ import {
 } from '@/components/plugins/AccountCardGrid'
 import { AccountDetailMetaFields } from '@/components/plugins/AccountDetailMetaFields'
 import { ActionFollowUpSheet, ActionInputSheet } from '@/components/plugins/ActionFollowUpSheet'
+import {
+  CredentialImportSheet,
+  getImportFormatsForPlugin,
+} from '@/components/plugins/CredentialImportSheet'
 import { PluginAuthWizard } from '@/components/plugins/PluginAuthWizard'
 import { PluginDetailSections } from '@/components/plugins/PluginDetailSections'
 import { TaskProgressCard } from '@/components/layout/TaskProgressCard'
@@ -66,6 +71,8 @@ export function AdminAccountsPage() {
   const [cleaningOrphans, setCleaningOrphans] = useState(false)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [wizardOpen, setWizardOpen] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
+  const [importReauthTarget, setImportReauthTarget] = useState<AccountDTO | null>(null)
   const [reauthTarget, setReauthTarget] = useState<AccountDTO | null>(null)
   const [detailAccount, setDetailAccount] = useState<AccountDTO | null>(null)
   const [detailSections, setDetailSections] = useState<DetailSection[]>([])
@@ -214,6 +221,9 @@ export function AdminAccountsPage() {
   const healthPct =
     data.summary.total > 0 ? Math.round((data.summary.healthy / data.summary.total) * 100) : 0
   const selectedPluginObj = plugins.find((p) => p.id === pluginFilter)
+  const hasAnyImportFormat = plugins.some((p) => getImportFormatsForPlugin(p).length > 0)
+  const detailPluginObj = detailAccount ? pluginMap.get(detailAccount.plugin_id) : undefined
+  const detailCanReauthImport = getImportFormatsForPlugin(detailPluginObj, { reauthOnly: true }).length > 0
   const batchActions = (selectedPluginObj?.ui_schema?.account_actions || []).filter((a) => a.supports_batch)
 
   return (
@@ -223,11 +233,24 @@ export function AdminAccountsPage() {
           <h1 className="text-2xl font-semibold tracking-tight">上游账号池</h1>
           <p className="text-sm text-muted-foreground">跨插件统一健康管理、OAuth 向导、批量签到/旅行与实时并发释放</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" size="sm" onClick={() => void load()}>
             <RefreshCwIcon data-icon="inline-start" />
             刷新
           </Button>
+          {hasAnyImportFormat && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setImportReauthTarget(null)
+                setImportOpen(true)
+              }}
+            >
+              <UploadIcon data-icon="inline-start" />
+              导入凭据
+            </Button>
+          )}
           <Button size="sm" onClick={() => { setReauthTarget(null); setWizardOpen(true) }}>
             <PlusIcon data-icon="inline-start" />
             添加账号
@@ -375,7 +398,24 @@ export function AdminAccountsPage() {
         plugins={plugins}
         defaultPluginId={reauthTarget?.plugin_id || (pluginFilter !== 'all' ? pluginFilter : undefined)}
         reauthAccountId={reauthTarget?.id}
+        reauthAccount={reauthTarget}
         onSuccess={() => void load()}
+      />
+
+      <CredentialImportSheet
+        open={importOpen}
+        onOpenChange={setImportOpen}
+        plugins={plugins}
+        defaultPluginId={
+          importReauthTarget?.plugin_id || (pluginFilter !== 'all' ? pluginFilter : undefined)
+        }
+        reauthAccount={importReauthTarget}
+        onSuccess={() => {
+          void load()
+          if (detailAccount && importReauthTarget?.id === detailAccount.id) {
+            void openDetail(detailAccount)
+          }
+        }}
       />
 
       <Sheet open={detailAccount !== null} onOpenChange={(v) => !v && setDetailAccount(null)}>
@@ -405,7 +445,20 @@ export function AdminAccountsPage() {
                 >
                   {detailAccount.manual_disabled ? '恢复' : '手动禁用'}
                 </Button>
-                {plugins.find((p) => p.id === detailAccount.plugin_id)?.ui_schema?.supports_export && (
+                {detailCanReauthImport && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setImportReauthTarget(detailAccount)
+                      setImportOpen(true)
+                    }}
+                  >
+                    <UploadIcon data-icon="inline-start" />
+                    导入替换凭据
+                  </Button>
+                )}
+                {detailPluginObj?.ui_schema?.supports_export && (
                   <Button size="sm" variant="outline" asChild>
                     <a href={`/api/accounts/${detailAccount.id}/export`}>
                       <DownloadIcon data-icon="inline-start" />
