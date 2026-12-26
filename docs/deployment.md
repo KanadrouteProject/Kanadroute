@@ -77,13 +77,13 @@ data/
 
 ---
 
-## 挂载未打包的自定义插件（可选）
+## 外部自定义插件目录（默认开启）
 
-除了通过 WebUI 上传 `.zip` 插件包外，若你想直接通过宿主机目录管理插件源码，可在 `docker-compose.yml` 中启用：
+除了通过 WebUI 上传 `.zip` 插件包外，`docker-compose.yml` 默认已开启宿主机外部插件目录挂载与扫描，可直接通过目录管理未打包的插件源码：
 
 ```yaml
 environment:
-  KANADROUTE_EXTRA_PLUGINS_DIR: "/app/custom-plugins"
+  KANADROUTE_EXTRA_PLUGINS_DIR: "${KANADROUTE_EXTRA_PLUGINS_DIR:-/app/custom-plugins}"
 volumes:
   - ./data:/app/data
   - ./custom-plugins:/app/custom-plugins:ro
@@ -121,10 +121,11 @@ volumes:
 
 ### 1. 国内服务器加速插件依赖下载
 
-在 `.env` 中取消注释：
+`docker-compose.yml` 与容器镜像运行时默认已将 `UV_DEFAULT_INDEX` 设为中科大 USTC PyPI 镜像源（`https://mirrors.ustc.edu.cn/pypi/simple`）。如需切换为其他镜像源或海外官方源，可在 `.env` 中覆盖：
 
 ```env
-UV_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+# 切换回 PyPI 官方源示例
+UV_DEFAULT_INDEX=https://pypi.org/simple
 ```
 
 ### 2. Nginx 反向代理（关键：关闭 SSE 缓冲）

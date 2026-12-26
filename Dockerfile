@@ -49,7 +49,10 @@ COPY plugins/ ./plugins/
 COPY --from=web-builder /web/dist ./web/dist
 RUN --mount=type=cache,target=/root/.cache/uv \
     UV_CACHE_DIR=/root/.cache/uv uv sync --frozen --no-dev \
-    && mkdir -p /app/data
+    && mkdir -p /app/data /app/custom-plugins
+
+# Runtime default PyPI mirror for plugin dependency installs (build layers above keep using default PyPI)
+ENV UV_DEFAULT_INDEX="https://mirrors.ustc.edu.cn/pypi/simple"
 
 VOLUME ["/app/data"]
 EXPOSE 8000
