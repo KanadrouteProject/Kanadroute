@@ -15,7 +15,7 @@
 ```text
 Kanadroute/
 ├── pyproject.toml                  # 根工程与 uv workspace（包含 packages/kanadroute-sdk）
-├── packages/kanadroute-sdk/        # 插件契约 SDK（Manifest、ProviderPlugin、UISchema、Testing）
+├── packages/kanadroute-sdk/        # 插件契约 SDK Submodule（KanadrouteProject/kanadroute-sdk）
 ├── src/kanadroute/                 # 微内核、数据库、安全、网关、REST API 与 CLI
 │   ├── api/                        # 控制台 REST API（auth/users/tokens/billing/plugins/accounts/models/logs/playground/system）
 │   ├── db/                         # SQLAlchemy 模型、SQLite WAL 引擎与默认种子
@@ -58,7 +58,7 @@ Kanadroute/
 ### 1.4 微内核边界红线与停机协议
 1. **插件任务默认锁定内核只读**：处理单个插件的功能、上游适配、交互动作、限流/并发策略或 Bug 修复时，默认**严禁修改** `src/kanadroute/`、`packages/kanadroute-sdk/`、`web/src/`。
 2. **SDK 缺口停机审批协议**：若现有 SDK 1.1.0 原语（`ConcurrencyPolicy`、`ActionResult.follow_up` / `refresh_models` / `refresh_pool`、`AccountActionSpec.input_fields` / `hidden`、`UpstreamError.retry_action` / `skip_cooldown`、`validate_account_bundle`、`rank_accounts`、`replaces_ids`）与逃生舱（`get_custom_router()`、`ctx.data_dir`）确实无法满足需求，**必须立即停止编码并向用户汇报「能力缺口 + 跨插件通用原语抽象方案」**，经用户明确批准后，才允许单独提交内核/SDK 变更（禁止与插件业务改动混写）。
-3. **版本纪律与零 `hasattr` 补丁**：禁止在内核中使用 `hasattr(plugin, ...)` 偷加私有钩子；新增通用原语必须递增 `kanadroute-sdk` 次版本号（SemVer），并在依赖新原语的插件 `plugin.toml` 中显式声明 `sdk_version` / `min_kernel_version`（由内核 `check_plugin_compatibility` 强制校验）。
+3. **版本纪律与零 `hasattr` 补丁**：禁止在内核中使用 `hasattr(plugin, ...)` 偷加私有钩子；`packages/kanadroute-sdk/` 是独立 Git Submodule（[KanadrouteProject/kanadroute-sdk](https://github.com/KanadrouteProject/kanadroute-sdk)），新增通用原语必须先在 SDK 子模块中提交推送并递增 `kanadroute-sdk` 次版本号（SemVer），再在主仓库更新子模块指针，并在依赖新原语的插件 `plugin.toml` 中显式声明 `sdk_version` / `min_kernel_version`（由内核 `check_plugin_compatibility` 强制校验）。
 4. **测试物理归属**：具体插件行为单测一律放在对应插件仓库的 `tests/` 下；主仓 `tests/kernel/` 只验证通用内核机制与 SDK 契约，且每次变更必须通过 [tests/kernel/test_architecture_boundaries.py](tests/kernel/test_architecture_boundaries.py) 自动化边界门禁。
 
 ---

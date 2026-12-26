@@ -15,19 +15,20 @@
 - **New-API 企业级多用户体系**：Root / Admin / User 三级 RBAC、多 `sk-kr-...` 令牌、微单位配额与兑换码、高密度消费日志、跨模型降级链、Webhook 告警（飞书/企微/Telegram/通用 HMAC）、远程 JSON 插件索引源、Prometheus `/metrics`。
 - **多实例连接**：独立的 `kr-inst-...` 实例 API 密钥（哈希存储、仅创建时展示一次）用于实例间认证；顶栏右侧可切换远程实例，账号池与分组请求由本机后端代理，浏览器不跳转到对方地址。人类登录仍走会话 Cookie，便于后续叠加 SSO / Passkey。
 
-## 插件 Submodule
+## Submodules（SDK 与官方插件）
 
-主仓库 `plugins/` 下通过 Git submodule 挂载各独立插件仓库，源码与开源协议由对应仓库独立维护。主仓库只记录提交指针，不改动根目录 `pyproject.toml`。
+主仓库通过 Git submodule 挂载独立契约 SDK（`packages/kanadroute-sdk`）与官方插件仓库（`plugins/*`），源码与开源协议由对应仓库独立维护。
 
 | 主仓库路径 | 独立仓库 | 开源协议 |
 | --- | --- | --- |
+| `packages/kanadroute-sdk` | [KanadrouteProject/kanadroute-sdk](https://github.com/KanadrouteProject/kanadroute-sdk) | AGPL-3.0 |
 | `plugins/qodercn` | [KanadrouteProject/kanadroute-plugin-qoder](https://github.com/KanadrouteProject/kanadroute-plugin-qoder) | MIT |
 | `plugins/codearts` | [KanadrouteProject/kanadroute-plugin-codearts](https://github.com/KanadrouteProject/kanadroute-plugin-codearts) | MIT |
 | `plugins/traecn` | [KanadrouteProject/kanadroute-plugin-trae](https://github.com/KanadrouteProject/kanadroute-plugin-trae) | MIT |
 | `plugins/workbuddy` | [KanadrouteProject/kanadroute-plugin-workbuddy](https://github.com/KanadrouteProject/kanadroute-plugin-workbuddy) | MIT |
 | `plugins/apiconnector` | [KanadrouteProject/kanadroute-plugin-apiconnector](https://github.com/KanadrouteProject/kanadroute-plugin-apiconnector) | AGPL-3.0 |
 
-首次克隆请带上 submodule：
+首次克隆请带上 `--recurse-submodules`（否则无法加载 `kanadroute-sdk` 与内置插件）：
 
 ```powershell
 git clone --recurse-submodules https://github.com/KanadrouteProject/Kanadroute.git

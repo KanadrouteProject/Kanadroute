@@ -37,13 +37,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 COPY --from=uv-bin /uv /uvx /usr/local/bin/
 
 # Layer 1: third-party Python dependencies (cached unless pyproject.toml or uv.lock changes)
-COPY pyproject.toml uv.lock ./
-COPY packages/kanadroute-sdk/pyproject.toml ./packages/kanadroute-sdk/pyproject.toml
+COPY pyproject.toml uv.lock LICENSE ./
+COPY packages/kanadroute-sdk/pyproject.toml packages/kanadroute-sdk/README.md packages/kanadroute-sdk/LICENSE ./packages/kanadroute-sdk/
 RUN --mount=type=cache,target=/root/.cache/uv \
     UV_CACHE_DIR=/root/.cache/uv uv sync --frozen --no-dev --no-install-workspace
 
 # Layer 2: workspace packages, built-in plugins, and prebuilt web console
-COPY LICENSE ./
 COPY packages/ ./packages/
 COPY src/ ./src/
 COPY plugins/ ./plugins/

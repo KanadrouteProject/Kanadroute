@@ -13,3 +13,7 @@
 [submodule "plugins/apiconnector"]
 	path = plugins/apiconnector
 	url = https://github.com/KanadrouteProject/kanadroute-plugin-apiconnector.git
+[submodule "packages/kanadroute-sdk"]
+	path = packages/kanadroute-sdk
+	url = https://github.com/KanadrouteProject/kanadroute-sdk.git
+	branch = main

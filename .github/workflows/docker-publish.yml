@@ -43,10 +43,11 @@ jobs:
 
       - name: Optionally update official plugin submodules
         if: github.event_name == 'workflow_dispatch' && inputs.update_submodules
-        run: git submodule update --remote --recursive
+        run: git submodule update --remote plugins/qodercn plugins/codearts plugins/traecn plugins/workbuddy plugins/apiconnector
 
-      - name: Verify official plugin submodules
+      - name: Verify SDK and official plugin submodules
         run: |
+          test -f "packages/kanadroute-sdk/pyproject.toml" || { echo "Missing packages/kanadroute-sdk/pyproject.toml"; exit 1; }
           for p in qodercn codearts traecn workbuddy apiconnector; do
             test -f "plugins/${p}/plugin.toml" || { echo "Missing plugins/${p}/plugin.toml"; exit 1; }
           done
@@ -64,7 +65,7 @@ jobs:
       - name: Install Python dependencies and run tests
         run: |
           uv sync --frozen --all-groups
-          uv run pytest tests tests/fixtures/my-provider/tests
+          uv run pytest tests packages/kanadroute-sdk/tests tests/fixtures/my-provider/tests
 
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
@@ -100,10 +101,11 @@ jobs:
 
       - name: Optionally update official plugin submodules
         if: github.event_name == 'workflow_dispatch' && inputs.update_submodules
-        run: git submodule update --remote --recursive
+        run: git submodule update --remote plugins/qodercn plugins/codearts plugins/traecn plugins/workbuddy plugins/apiconnector
 
-      - name: Verify official plugin submodules
+      - name: Verify SDK and official plugin submodules
         run: |
+          test -f "packages/kanadroute-sdk/pyproject.toml" || { echo "Missing packages/kanadroute-sdk/pyproject.toml"; exit 1; }
           for p in qodercn codearts traecn workbuddy apiconnector; do
             test -f "plugins/${p}/plugin.toml" || { echo "Missing plugins/${p}/plugin.toml"; exit 1; }
           done
