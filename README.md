@@ -12,7 +12,7 @@
   - 单账号直连 (`/v1/a/{plugin_id}/{account_id}/*`)
 - **插件可自带展示图标**：支持 png / svg / webp / jpg / gif / ico 等常见图片格式；插件工作区侧边栏默认显示该插件图标。
 - **独立插件模板仓库**：[kanadroute-plugin-template](https://github.com/KanadrouteProject/kanadroute-plugin-template)。文档见 [docs/](docs/README.md)。
-- **内置四大官方插件（Git submodule 链接独立示例仓库）**：
+- **内置五大官方插件（Git submodule 链接独立示例仓库）**：
   - `codearts`（华为云码道 `SDK-HMAC-SHA256`、PKCE `SHA-256` + ES256 DPoP、自定义工具桥接、会话上限退避、二阶段签到）
   - `qodercn`（QoderCN `COSY` 加密签名、严格单次刷新锁防令牌族吊销、多桶配额、每日 10:00 签到一次）
   - `traecn`（TRAECN `User-Agent: node` 抗风控、桌面 `tc` 密文导入、ECDSA P-256 `DeviceProof`、Fail-Closed WAL 幂等签到）
@@ -23,7 +23,7 @@
 
 ## 官方插件 Submodule
 
-主仓库 `plugins/` 下的四个官方 builtin 插件以 Git submodule 挂载，源码分别保存在独立仓库。主仓库只记录对应提交指针，不改动根目录 `pyproject.toml`。
+主仓库 `plugins/` 下的五个官方 builtin 插件以 Git submodule 挂载，源码分别保存在独立仓库。主仓库只记录对应提交指针，不改动根目录 `pyproject.toml`。
 
 | 主仓库路径 | 独立仓库 |
 | --- | --- |
@@ -31,6 +31,7 @@
 | `plugins/codearts` | [KanadrouteProject/kanadroute-plugin-codearts](https://github.com/KanadrouteProject/kanadroute-plugin-codearts) |
 | `plugins/traecn` | [KanadrouteProject/kanadroute-plugin-trae](https://github.com/KanadrouteProject/kanadroute-plugin-trae) |
 | `plugins/workbuddy` | [KanadrouteProject/kanadroute-plugin-workbuddy](https://github.com/KanadrouteProject/kanadroute-plugin-workbuddy) |
+| `plugins/apiconnector` | [KanadrouteProject/kanadroute-plugin-apiconnector](https://github.com/KanadrouteProject/kanadroute-plugin-apiconnector) |
 
 首次克隆请带上 submodule：
 

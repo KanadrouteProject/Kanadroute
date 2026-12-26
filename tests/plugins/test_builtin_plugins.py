@@ -1,4 +1,4 @@
-"""Contract & protocol invariant tests for all 4 built-in plugins."""
+"""Contract & protocol invariant tests for all 5 built-in plugins."""
 
 from __future__ import annotations
 

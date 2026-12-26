@@ -47,7 +47,7 @@ jobs:
 
       - name: Verify official plugin submodules
         run: |
-          for p in qoder codearts trae workbuddy; do
+          for p in qodercn codearts traecn workbuddy apiconnector; do
             test -f "plugins/${p}/plugin.toml" || { echo "Missing plugins/${p}/plugin.toml"; exit 1; }
           done
 
@@ -104,7 +104,7 @@ jobs:
 
       - name: Verify official plugin submodules
         run: |
-          for p in qoder codearts trae workbuddy; do
+          for p in qodercn codearts traecn workbuddy apiconnector; do
             test -f "plugins/${p}/plugin.toml" || { echo "Missing plugins/${p}/plugin.toml"; exit 1; }
           done
 

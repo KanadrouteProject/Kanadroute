@@ -10,3 +10,6 @@
 [submodule "plugins/workbuddy"]
 	path = plugins/workbuddy
 	url = https://github.com/KanadrouteProject/kanadroute-plugin-workbuddy.git
+[submodule "plugins/apiconnector"]
+	path = plugins/apiconnector
+	url = https://github.com/KanadrouteProject/kanadroute-plugin-apiconnector.git

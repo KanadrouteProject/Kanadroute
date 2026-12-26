@@ -1,6 +1,6 @@
 # 官方示例插件
 
-四个示例插件以 Git submodule 形式挂在主仓库 `plugins/` 下，同时作为独立仓库发布，便于单独克隆、打包和热上传。
+五个示例插件以 Git submodule 形式挂在主仓库 `plugins/` 下，同时作为独立仓库发布，便于单独克隆、打包和热上传。
 
 克隆主仓库时请带上 submodule：
 
@@ -16,7 +16,7 @@ git submodule update --init --recursive
 | `codearts` | [kanadroute-plugin-codearts](https://github.com/KanadrouteProject/kanadroute-plugin-codearts) | 华为云码道，HMAC 签名、PKCE + DPoP、自定义工具桥接 |
 | `traecn` | [kanadroute-plugin-trae](https://github.com/KanadrouteProject/kanadroute-plugin-trae) | TRAECN，桌面密文导入、设备证明、单号亲和 |
 | `workbuddy` | [kanadroute-plugin-workbuddy](https://github.com/KanadrouteProject/kanadroute-plugin-workbuddy) | CodeBuddy / WorkBuddy 双区域、两阶段 OAuth、提示词防护与阻断词、模型冷却 |
-| `apiconnector` | 主仓库内置 | APIConnector，标准 OpenAI Chat / Responses 与 Anthropic Messages 转发 |
+| `apiconnector` | [kanadroute-plugin-apiconnector](https://github.com/KanadrouteProject/kanadroute-plugin-apiconnector) | APIConnector，标准 OpenAI Chat / Responses 与 Anthropic Messages 转发 |
 
 ## 用法
 

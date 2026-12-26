@@ -8,7 +8,7 @@
 | `plugins/codearts` | https://github.com/KanadrouteProject/kanadroute-plugin-codearts |
 | `plugins/traecn` | https://github.com/KanadrouteProject/kanadroute-plugin-trae |
 | `plugins/workbuddy` | https://github.com/KanadrouteProject/kanadroute-plugin-workbuddy |
-| `plugins/apiconnector` | 标准 OpenAI Chat / Responses 与 Anthropic Messages 转发 |
+| `plugins/apiconnector` | https://github.com/KanadrouteProject/kanadroute-plugin-apiconnector |
 
 ## 拉取与更新
 

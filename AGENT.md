@@ -311,7 +311,7 @@ class MyProviderConfig(BaseModel):
 
 ## 5. 内置官方插件参考矩阵与工程避坑清单
 
-开发新插件遇到同类问题时，可直接对照现有 4 个官方插件实现。这些示例插件以 Git submodule 挂在主仓库 `plugins/` 下，同时作为独立仓库发布，便于单独克隆、打包与热上传。克隆后执行 `git submodule update --init --recursive`：
+开发新插件遇到同类问题时，可直接对照现有 5 个官方插件实现。这些示例插件以 Git submodule 挂在主仓库 `plugins/` 下，同时作为独立仓库发布，便于单独克隆、打包与热上传。克隆后执行 `git submodule update --init --recursive`：
 
 | 插件 | 主仓库目录 | 独立示例仓库 | 可参考的典型模式 |
 | --- | --- | --- | --- |
@@ -319,12 +319,12 @@ class MyProviderConfig(BaseModel):
 | `workbuddy` | [plugins/workbuddy](plugins/workbuddy) | [KanadrouteProject/kanadroute-plugin-workbuddy](https://github.com/KanadrouteProject/kanadroute-plugin-workbuddy) | CN/Global 双区域、`cred_generation` CAS、两阶段 OAuth、聊天头剥离 `X-Refresh-Token`、提示词防护与阻断词删除、官方提示词注入、6004 模型冷却解析、`region_filter` 专属动作 |
 | `codearts` | [plugins/codearts](plugins/codearts) | [KanadrouteProject/kanadroute-plugin-codearts](https://github.com/KanadrouteProject/kanadroute-plugin-codearts) | `SDK-HMAC-SHA256` 签名、PKCE(`SHA-256`) + ES256 DPoP、无头手动粘贴回调 URL、自定义工具双向桥接、`SESSION_LIMIT` 退避、二阶段签到 |
 | `traecn` | [plugins/traecn](plugins/traecn) | [KanadrouteProject/kanadroute-plugin-trae](https://github.com/KanadrouteProject/kanadroute-plugin-trae) | `User-Agent: node` 抗风控、桌面密文导入、ECDSA P-256 `DeviceProof`、默认 `single_account_affinity`、唯一 `device_id`、`wal_journal` Fail-Closed 幂等签到 |
-| `apiconnector` | [plugins/apiconnector](plugins/apiconnector) | 主仓库内置 | 标准 OpenAI Chat / OpenAI Responses / Anthropic Messages 转发，回传缓存读取/写入用量 |
+| `apiconnector` | [plugins/apiconnector](plugins/apiconnector) | [KanadrouteProject/kanadroute-plugin-apiconnector](https://github.com/KanadrouteProject/kanadroute-plugin-apiconnector) | 标准 OpenAI Chat / OpenAI Responses / Anthropic Messages 转发，回传缓存读取/写入用量 |
 
 主仓库地址：[KanadrouteProject/Kanadroute](https://github.com/KanadrouteProject/Kanadroute)。
 
 ### 5.1 示例插件用法
-四个示例插件以 Git submodule 挂在主仓库 `plugins/` 下，也可从独立仓库获取后打包安装：
+五个示例插件以 Git submodule 挂在主仓库 `plugins/` 下，也可从独立仓库获取后打包安装：
 
 ```powershell
 # 1. 克隆独立示例插件仓库
