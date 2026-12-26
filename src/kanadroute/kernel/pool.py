@@ -83,8 +83,8 @@ class AccountRuntime:
 class RefreshCoordinator:
     """Single-flight per-account token refresh coordinator.
 
-    Strictly honors `RefreshPolicy.single_attempt=True` (critical for Qoder OAuth
-    where repeating a refresh token revokes the entire token family).
+    Strictly honors `RefreshPolicy.single_attempt=True` (for rotating OAuth
+    token families where repeating a refresh token revokes the entire session).
     """
 
     def __init__(self, pool: AccountPool) -> None:
@@ -122,7 +122,7 @@ class RefreshCoordinator:
             if not force and not plugin.account_needs_refresh(ctx, policy.skew_seconds):
                 return RefreshOutcome(updated=False, secrets=ctx.secrets)
 
-            # Strictly single attempt when policy demands it (e.g. Qoder)
+            # Strictly single attempt when policy demands it
             attempts = 1 if policy.single_attempt else 1
             outcome = RefreshOutcome(updated=False)
             for _ in range(attempts):
@@ -131,7 +131,7 @@ class RefreshCoordinator:
                     break
 
             if outcome.updated and outcome.secrets is not None:
-                # Refresh NEVER clears reauth_required (WorkBuddy invariant)
+                # Refresh NEVER clears reauth_required (security invariant)
                 await self._pool.save_secrets(
                     account_id,
                     outcome.secrets,
@@ -422,7 +422,7 @@ class AccountPool:
                 self._rr_cursor[pool_key] = (idx + 1) % len(available)
                 return available[idx:] + available[:idx]
 
-            # Default: 3-factor weighted Top-5 anti-thundering-herd (WorkBuddy algorithm)
+            # Default: 3-factor weighted Top-5 anti-thundering-herd selection
             max_credits = max(
                 (self.runtime_for(c.id).credits for c in available), default=0.0
             )
@@ -492,8 +492,8 @@ class AccountPool:
         rt = self.runtime_for(account.id, account.plugin_id, account.region)
         rt.last_error = err.message[:300]
 
-        # Session limits & fingerprint errors NEVER penalize the account
-        if err.kind in (
+        # Non-penalizing or explicit skip_cooldown errors NEVER penalize the account
+        if err.skip_cooldown or err.kind in (
             UpstreamErrorKind.SESSION_LIMIT,
             UpstreamErrorKind.FINGERPRINT,
             UpstreamErrorKind.BAD_PARAMS,

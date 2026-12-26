@@ -101,6 +101,9 @@ class KanadrouteKernel:
             pool_change_hook=self.concurrency.notify,
             plugin_logs=self.plugin_logs,
             on_plugin_changed=self._on_plugin_lifecycle_change,
+            concurrency=self.concurrency,
+            model_sync_hook=self.sync_plugin_models,
+            on_migrate_plugin_id=self.migrate_plugin_id,
         )
         self.registry_client = PluginRegistryClient(self.db, self.plugin_manager)
         self.dispatcher = GatewayDispatcher(
@@ -131,8 +134,6 @@ class KanadrouteKernel:
         if not any(isinstance(f, SecretRedactFilter) for f in root_logger.filters):
             root_logger.addFilter(SecretRedactFilter(self.redactor))
         await self.db.init(self.settings)
-        await self._migrate_qoder_to_qodercn()
-        await self._migrate_plugin_id("trae", "traecn")
         self.scheduler.start()
         await self.plugin_manager.bootstrap()
         await self.configure_model_sync_schedule()
@@ -140,19 +141,18 @@ class KanadrouteKernel:
             self._startup_sync_task = asyncio.create_task(self._run_startup_model_sync())
         logger.info("Kanadroute kernel started (data_dir=%s)", self.data_dir)
 
-    async def _migrate_qoder_to_qodercn(self) -> None:
-        """Rename legacy builtin plugin id `qoder` to `qodercn` without dropping accounts or aliases."""
-        await self._migrate_plugin_id("qoder", "qodercn")
-
-    async def _migrate_plugin_id(self, old_id: str, new_id: str) -> None:
-        """Rename a legacy builtin plugin id without dropping accounts or aliases."""
+    async def migrate_plugin_id(self, old_id: str, new_id: str) -> bool:
+        """Migrate a legacy plugin id to a replacement id declared via `replaces_ids`."""
         import shutil
+
+        if not old_id or not new_id or old_id == new_id:
+            return False
 
         plugins_data = self.data_dir / "plugins"
         old_dir = plugins_data / old_id
         new_dir = plugins_data / new_id
 
-        has_old_dir = old_dir.is_dir() and not new_dir.exists()
+        has_old_dir = old_dir.is_dir()
         if not has_old_dir:
             async with self.db.session() as session:
                 has_legacy = (
@@ -178,10 +178,23 @@ class KanadrouteKernel:
                     is not None
                 )
             if not has_legacy:
-                return
+                return False
 
         if has_old_dir:
-            shutil.move(str(old_dir), str(new_dir))
+            if not new_dir.exists():
+                shutil.move(str(old_dir), str(new_dir))
+            else:
+                old_acc_dir = old_dir / "accounts"
+                if old_acc_dir.is_dir():
+                    target_acc_dir = new_dir / "accounts"
+                    target_acc_dir.mkdir(parents=True, exist_ok=True)
+                    for path in old_acc_dir.glob("*.json"):
+                        dest = target_acc_dir / path.name
+                        if not dest.exists():
+                            shutil.move(str(path), str(dest))
+                old_wal_dir = old_dir / "wal"
+                if old_wal_dir.is_dir() and not (new_dir / "wal").exists():
+                    shutil.move(str(old_wal_dir), str(new_dir / "wal"))
         await self.account_aliases.remap_plugin_id(old_id, new_id)
         async with self.db.session() as session:
             rec = await session.get(PluginRecord, old_id)
@@ -206,8 +219,9 @@ class KanadrouteKernel:
                 await session.flush()
             cfg = await session.get(PluginConfig, old_id)
             cfg_new = await session.get(PluginConfig, new_id)
-            if cfg is not None and cfg_new is None:
-                session.add(PluginConfig(plugin_id=new_id, config_json=dict(cfg.config_json or {})))
+            if cfg is not None:
+                if cfg_new is None:
+                    session.add(PluginConfig(plugin_id=new_id, config_json=dict(cfg.config_json or {})))
                 await session.delete(cfg)
             routes = (await session.execute(select(ModelRoute).where(ModelRoute.plugin_id == old_id))).scalars().all()
             for route in routes:
@@ -215,7 +229,7 @@ class KanadrouteKernel:
             logs = (await session.execute(select(PluginLog).where(PluginLog.plugin_id == old_id))).scalars().all()
             for log in logs:
                 log.plugin_id = new_id
-            if rec is not None and existing_new is None:
+            if rec is not None:
                 await session.delete(rec)
             await session.commit()
         # Rewrite plugin_id inside migrated account JSON files.
@@ -231,6 +245,7 @@ class KanadrouteKernel:
                         path.write_text(json.dumps(raw, ensure_ascii=False, indent=2), encoding="utf-8")
                 except Exception:
                     continue
+        return True
 
     async def _run_startup_model_sync(self) -> None:
         try:

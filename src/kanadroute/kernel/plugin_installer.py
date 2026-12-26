@@ -19,6 +19,7 @@ from pathlib import Path
 
 from kanadroute_sdk import PluginManifest
 from packaging.requirements import Requirement
+from packaging.specifiers import SpecifierSet
 from packaging.version import Version
 
 MAX_ARCHIVE_BYTES = 50 * 1024 * 1024  # 50 MiB
@@ -45,6 +46,44 @@ class InstalledPackage:
     has_native_extensions: bool
     installed_deps: list[str]
     preflight_log: str
+
+
+def check_plugin_compatibility(manifest: PluginManifest) -> None:
+    """Validate that a plugin manifest is compatible with the current SDK and kernel versions."""
+    import kanadroute
+    import kanadroute_sdk
+
+    sdk_ver_str = getattr(kanadroute_sdk, "__version__", "1.0.0")
+    kernel_ver_str = getattr(kanadroute, "__version__", "1.0.0")
+    try:
+        sdk_ver = Version(sdk_ver_str)
+        kernel_ver = Version(kernel_ver_str)
+    except Exception as exc:
+        raise PluginInstallError(f"Invalid runtime version metadata: {exc}") from exc
+
+    try:
+        sdk_spec = SpecifierSet(manifest.sdk_version)
+    except Exception as exc:
+        raise PluginInstallError(
+            f"Invalid sdk_version specifier '{manifest.sdk_version}' in plugin '{manifest.id}': {exc}"
+        ) from exc
+    if sdk_ver not in sdk_spec:
+        raise PluginInstallError(
+            f"Plugin '{manifest.id}' requires kanadroute-sdk {manifest.sdk_version}, "
+            f"but current runtime has {sdk_ver_str}"
+        )
+
+    try:
+        min_kernel = Version(manifest.min_kernel_version)
+    except Exception as exc:
+        raise PluginInstallError(
+            f"Invalid min_kernel_version '{manifest.min_kernel_version}' in plugin '{manifest.id}': {exc}"
+        ) from exc
+    if kernel_ver < min_kernel:
+        raise PluginInstallError(
+            f"Plugin '{manifest.id}' requires kernel >={manifest.min_kernel_version}, "
+            f"but current runtime has {kernel_ver_str}"
+        )
 
 
 def _validate_zip_members(zf: zipfile.ZipFile) -> None:
@@ -264,6 +303,8 @@ def install_zip_archive(
         except Exception as exc:
             raise PluginInstallError(f"Invalid plugin.toml manifest: {exc}") from exc
 
+        check_plugin_compatibility(manifest)
+
         pkg_dir = (plugin_root / manifest.python_package_dir).resolve()
         if not pkg_dir.is_dir() or not str(pkg_dir).startswith(str(plugin_root.resolve())):
             raise PluginInstallError(
@@ -343,5 +384,6 @@ def validate_plugin_directory(plugin_dir: Path) -> tuple[PluginManifest, str]:
     if not manifest_path.is_file():
         raise PluginInstallError(f"plugin.toml not found in {plugin_dir}")
     manifest = PluginManifest.from_toml_file(manifest_path)
+    check_plugin_compatibility(manifest)
     out = _run_subprocess_preflight(plugin_dir, manifest, plugin_dir / ".deps")
     return manifest, out

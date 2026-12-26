@@ -266,7 +266,7 @@ export function AccountCard({
       : account.id
   const statusBadge = getAccountStatusBadge(account)
   const visibleActions = (inlineActions ?? []).filter(
-    (act) => act.id !== 'add_models' && (!act.region_filter || act.region_filter === account.region),
+    (act) => !act.hidden && (!act.region_filter || act.region_filter === account.region),
   )
   const primaryAction = visibleActions[0]
   const overflowActions = visibleActions.slice(1)

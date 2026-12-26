@@ -44,10 +44,13 @@ def _account_dto(acc: StoredAccount, kernel) -> dict[str, Any]:
     plug_rt = kernel.registry.get(acc.plugin_id)
     if plug_rt is not None and plug_rt.status == "active":
         inst = plug_rt.instance
-        if hasattr(inst, "get_account_concurrency_limit"):
-            effective_concurrency_limit = int(inst.get_account_concurrency_limit(acc.to_context()))
-        elif acc.concurrency_limit <= 0:
-            effective_concurrency_limit = int(inst.get_account_concurrency_default())
+        ctx = acc.to_context()
+        policy = inst.get_concurrency_policy(ctx)
+        acc_bucket = next((b for b in policy.buckets if b.key == f"account:{acc.id}"), None)
+        if acc_bucket is not None:
+            effective_concurrency_limit = int(acc_bucket.limit)
+        else:
+            effective_concurrency_limit = int(inst.get_account_concurrency_limit(ctx))
     return {
         "id": acc.id,
         "plugin_id": acc.plugin_id,
@@ -89,7 +92,6 @@ async def _upsert_account_bundle(
     reauth_account_id: str | None = None,
 ) -> StoredAccount:
     rt = kernel.registry.get(plugin_id)
-    unique_device = rt.instance.requires_unique_device_id() if rt else False
     store = kernel.account_store
 
     existing: StoredAccount | None = None
@@ -98,14 +100,16 @@ async def _upsert_account_bundle(
     if existing is None and bundle.external_uid:
         existing = await store.find_by_external_uid(plugin_id, bundle.external_uid)
 
-    # Unique device_id guard (critical for TRAE check-in rules)
-    if unique_device and bundle.device_id:
-        dup = await store.find_by_device_id(plugin_id, bundle.device_id)
-        if dup is not None and (existing is None or dup.id != existing.id):
-            raise HTTPException(
-                status_code=409,
-                detail=f"Device ID '{bundle.device_id}' is already bound to another account",
+    if rt is not None:
+        existing_accounts = await kernel.pool.list_account_contexts(plugin_id)
+        try:
+            rt.instance.validate_account_bundle(
+                bundle,
+                existing_accounts,
+                target_account_id=existing.id if existing else None,
             )
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     if existing is None:
         acc = StoredAccount(
@@ -337,7 +341,7 @@ async def set_manual_status(
             acc.manual_disabled = False
             acc.manual_until = None
             acc.manual_reason = None
-            # Explicitly NEVER clears reauth_required (WorkBuddy invariant)
+            # Explicitly NEVER clears reauth_required (security invariant)
             if not acc.reauth_required:
                 acc.status = "active"
                 acc.last_error = None
@@ -593,11 +597,13 @@ async def run_single_action(
         await kernel.pool.update_state(account_id, res.state_patch)
     if res.quota and res.quota.total_remaining is not None:
         await kernel.pool.update_state(account_id, {"credits_remaining": res.quota.total_remaining})
-    if res.ok and action_id == "add_models":
+    if res.ok and res.refresh_models:
         try:
             await kernel.sync_plugin_models(ctx.plugin_id, force=True, trigger="account_change")
         except Exception:
             kernel._model_cache.pop(ctx.plugin_id, None)
+    if res.ok and res.refresh_pool:
+        await kernel.concurrency.notify()
     await kernel.plugin_logs.record(
         ctx.plugin_id,
         "action.execute",

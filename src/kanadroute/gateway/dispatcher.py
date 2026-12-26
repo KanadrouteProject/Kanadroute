@@ -618,79 +618,66 @@ class GatewayDispatcher:
                         )
                         continue
 
+                    candidates = plugin.rank_accounts(candidates, req)
+                    if not candidates:
+                        last_err = UpstreamError(
+                            UpstreamErrorKind.HARD_CREDIT,
+                            f"No eligible accounts for plugin '{target.runtime.manifest.id}'",
+                            http_status=503,
+                            upstream_code="no_available_account",
+                        )
+                        continue
+
                     max_tries = len(candidates) if allow_failover else 1
                     idx = 0
                     auth_retried_ids: set[str] = set()
-                    reject_on_concurrency = (
-                        plugin.reject_on_account_concurrency_limit()
-                        if hasattr(plugin, "reject_on_account_concurrency_limit")
-                        else False
-                    )
                     concurrency_rejected = False
-                    rejected_reason: str | None = None
-                    rejected_limit = 0
-                    rejected_scope: str | None = None
+                    rejected_policy = None
+                    rejected_bucket = None
                     while idx < len(candidates) and (idx < max_tries or len(auth_retried_ids) > 0):
                         acc = candidates[idx]
                         idx += 1
 
-                        # Skip account if in per-request session-limit backoff
+                        # Skip account if in per-request backoff
                         if acc.id in session_backoff and time.monotonic() < session_backoff[acc.id]:
                             continue
 
-                        # Dynamic concurrency bind (FIFO wait if saturated, or fail-fast if plugin requests it)
-                        if hasattr(plugin, "get_account_concurrency_limit"):
-                            acc_limit = plugin.get_account_concurrency_limit(acc)
-                        else:
-                            acc_limit = acc.concurrency_limit or plugin.get_account_concurrency_default()
-                        plugin_limit = plugin.get_global_concurrency_default()
-                        if hasattr(plugin, "get_concurrency_scope"):
-                            scope_key, scope_limit = plugin.get_concurrency_scope(acc)
-                        else:
-                            scope_key, scope_limit = (None, 0)
-                        bound, reject_reason = await self.concurrency.try_bind_account_with_reason(
+                        # Declarative multi-bucket concurrency lease
+                        conc_policy = plugin.get_concurrency_policy(acc, req)
+                        bucket_pairs = [(b.key, b.limit) for b in conc_policy.buckets]
+                        bucket_map = {b.key: b for b in conc_policy.buckets}
+                        bound, failed_key = await self.concurrency.try_acquire_buckets(
                             ticket,
-                            target.runtime.manifest.id,
-                            plugin_limit,
-                            acc.id,
-                            acc_limit,
-                            scope_key=scope_key,
-                            scope_limit=scope_limit,
+                            plugin_id=target.runtime.manifest.id,
+                            account_id=acc.id,
+                            buckets=bucket_pairs,
                         )
                         if not bound:
-                            if not reject_on_concurrency and (not allow_failover or len(candidates) == 1):
+                            should_wait = conc_policy.on_saturated == "wait" and (
+                                not allow_failover or len(candidates) == 1
+                            )
+                            if should_wait:
                                 woken = await self.concurrency.wait_for_slot(
-                                    is_disconnected=request.is_disconnected
+                                    timeout=conc_policy.wait_timeout,
+                                    is_disconnected=request.is_disconnected,
                                 )
                                 if not woken:
                                     return error_response(
-                                        429,
+                                        conc_policy.reject_status,
                                         "Timed out waiting for account concurrency slot",
                                         error_type="rate_limit_error",
                                         code="queue_timeout",
                                     )
-                                bound, reject_reason = await self.concurrency.try_bind_account_with_reason(
+                                bound, failed_key = await self.concurrency.try_acquire_buckets(
                                     ticket,
-                                    target.runtime.manifest.id,
-                                    plugin_limit,
-                                    acc.id,
-                                    acc_limit,
-                                    scope_key=scope_key,
-                                    scope_limit=scope_limit,
+                                    plugin_id=target.runtime.manifest.id,
+                                    account_id=acc.id,
+                                    buckets=bucket_pairs,
                                 )
                             if not bound:
                                 concurrency_rejected = True
-                                rejected_reason = reject_reason
-                                rejected_scope = scope_key
-                                rejected_limit = (
-                                    scope_limit
-                                    if reject_reason == "scope_limit"
-                                    else (
-                                        plugin_limit
-                                        if reject_reason == "plugin_limit"
-                                        else acc_limit
-                                    )
-                                )
+                                rejected_policy = conc_policy
+                                rejected_bucket = bucket_map.get(failed_key) if failed_key else None
                                 continue
 
                         # Proactive token refresh if near expiry
@@ -768,20 +755,26 @@ class GatewayDispatcher:
                                     await stream_iter.aclose()
                                 except Exception:
                                     pass
-                            # Raw passthrough (e.g. WorkBuddy 11115) returns immediately without cooldown
+                            # Raw passthrough returns immediately without cooling down the account
                             if err.raw_passthrough and err.raw_body is not None:
                                 await self.concurrency.release(ticket)
                                 target.runtime.exit()
-                                from starlette.responses import Response as StarletteResponse
 
                                 return JSONResponse(
                                     status_code=err.http_status,
                                     content=_safe_json_or_error(err.raw_body, err.message),
                                 )
-                            # CodeArts upstream concurrent session cap: unbind account, keep global, backoff!
-                            if err.kind == UpstreamErrorKind.SESSION_LIMIT:
+                            # Retryable same-account backoff (also honors legacy SESSION_LIMIT kind)
+                            if err.retry_action == "backoff_same_account" or (
+                                err.retry_action == "default"
+                                and err.kind == UpstreamErrorKind.SESSION_LIMIT
+                            ):
                                 await self.concurrency.unbind_account(ticket)
-                                delay = min(2.0 * (1.5 ** len(session_backoff)), 30.0)
+                                delay = (
+                                    err.backoff_seconds
+                                    if err.backoff_seconds is not None
+                                    else min(2.0 * (1.5 ** len(session_backoff)), 30.0)
+                                )
                                 session_backoff[acc.id] = time.monotonic() + delay * random.uniform(0.8, 1.2)
                                 if await request.is_disconnected():
                                     return error_response(499, "Client disconnected", code="client_disconnected")
@@ -789,6 +782,12 @@ class GatewayDispatcher:
                                     await asyncio.sleep(min(delay, 2.0))
                                     idx = 0
                                 continue
+                            # Explicit abort directive stops failover immediately
+                            if err.retry_action == "abort":
+                                if not err.skip_cooldown:
+                                    await self.pool.apply_error(acc, err, model_id=target.upstream_model)
+                                allow_failover = False
+                                break
                             # One-shot auth refresh retry before failing over
                             if (
                                 err.kind == UpstreamErrorKind.AUTH
@@ -806,7 +805,8 @@ class GatewayDispatcher:
                                     if reloaded is not None:
                                         candidates.insert(idx, reloaded)
                                         continue
-                            await self.pool.apply_error(acc, err, model_id=target.upstream_model)
+                            if not err.skip_cooldown:
+                                await self.pool.apply_error(acc, err, model_id=target.upstream_model)
                             self.sticky.unbind(req.session_key, acc.id)
                         except Exception as exc:
                             last_err = UpstreamError(
@@ -830,22 +830,27 @@ class GatewayDispatcher:
                     if (
                         last_err is None or last_err.upstream_code == "no_available_account"
                     ) and concurrency_rejected:
-                        suffix = f" (limit={rejected_limit})" if rejected_limit > 0 else ""
-                        if rejected_reason == "scope_limit":
-                            if rejected_scope and rejected_scope.endswith(":cn"):
-                                msg = f"并发数超限: 国内版 (CN) 总并发数已达上限{suffix}"
-                            elif rejected_scope and rejected_scope.endswith(":global"):
-                                msg = f"并发数超限: 国际版 (Global) 总并发数已达上限{suffix}"
-                            else:
-                                msg = f"并发数超限: 区域总并发数已达上限{suffix}"
-                        elif rejected_reason == "plugin_limit":
-                            msg = f"并发数超限: 插件总并发数已达上限{suffix}"
-                        else:
-                            msg = f"并发数超限: 单账号并发数已达上限{suffix}"
+                        suffix = (
+                            f" (limit={rejected_bucket.limit})"
+                            if (rejected_bucket and rejected_bucket.limit > 0)
+                            else ""
+                        )
+                        label = (
+                            (rejected_bucket.label or rejected_bucket.key)
+                            if rejected_bucket
+                            else "并发数"
+                        )
+                        base_msg = (
+                            rejected_policy.reject_message
+                            if rejected_policy
+                            else "并发数超限"
+                        )
+                        msg = f"{base_msg}: {label}已达上限{suffix}"
+                        status = rejected_policy.reject_status if rejected_policy else 429
                         last_err = UpstreamError(
                             UpstreamErrorKind.SOFT_RATE,
                             msg,
-                            http_status=429,
+                            http_status=status,
                             upstream_code="concurrency_limit",
                             error_type="rate_limit_error",
                         )

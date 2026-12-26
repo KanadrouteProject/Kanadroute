@@ -11,8 +11,8 @@ from kanadroute_sdk import AuthFlowSession
 class OAuthHub:
     """Tracks ephemeral interactive onboarding sessions across all plugins.
 
-    Fixes the standalone trae2oapi leak by always stamping `_stored_at` on every
-    session state transition and evicting expired terminal entries.
+    Always stamps `_stored_at` on every session state transition and evicts
+    expired terminal entries to prevent unbounded memory growth.
     """
 
     def __init__(self, terminal_ttl_seconds: float = 900.0, max_sessions: int = 256) -> None:

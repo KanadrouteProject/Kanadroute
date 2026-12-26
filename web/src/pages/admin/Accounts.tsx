@@ -26,20 +26,27 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { Spinner } from '@/components/ui/spinner'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { Separator } from '@/components/ui/separator'
-import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
 import {
   AccountCard,
   AccountCardGrid,
   AccountSelectionBar,
   buildDefaultAccountFields,
 } from '@/components/plugins/AccountCardGrid'
+import { AccountDetailMetaFields } from '@/components/plugins/AccountDetailMetaFields'
+import { ActionFollowUpSheet, ActionInputSheet } from '@/components/plugins/ActionFollowUpSheet'
 import { PluginAuthWizard } from '@/components/plugins/PluginAuthWizard'
 import { PluginDetailSections } from '@/components/plugins/PluginDetailSections'
-import { UpstreamModelPicker, type UpstreamModelOption } from '@/components/plugins/UpstreamModelPicker'
 import { TaskProgressCard } from '@/components/layout/TaskProgressCard'
 import { usePluginNav } from '@/context/plugin-nav'
 import { apiFetch } from '@/lib/api'
-import type { AccountDTO, DetailSection, PluginDTO } from '@/types'
+import type {
+  AccountActionSpec,
+  AccountDTO,
+  ActionFollowUp,
+  ActionResultDTO,
+  DetailSection,
+  PluginDTO,
+} from '@/types'
 
 interface AccountsResponse {
   accounts: AccountDTO[]
@@ -62,13 +69,14 @@ export function AdminAccountsPage() {
   const [reauthTarget, setReauthTarget] = useState<AccountDTO | null>(null)
   const [detailAccount, setDetailAccount] = useState<AccountDTO | null>(null)
   const [detailSections, setDetailSections] = useState<DetailSection[]>([])
-  const [aliasDraft, setAliasDraft] = useState('')
-  const [savingAlias, setSavingAlias] = useState(false)
-  const [concurrencyDraft, setConcurrencyDraft] = useState('0')
-  const [savingConcurrency, setSavingConcurrency] = useState(false)
-  const [pickerOpen, setPickerOpen] = useState(false)
-  const [pickerAccount, setPickerAccount] = useState<AccountDTO | null>(null)
-  const [pickerModels, setPickerModels] = useState<UpstreamModelOption[]>([])
+  const [followUpState, setFollowUpState] = useState<{
+    account: AccountDTO
+    followUp: ActionFollowUp
+  } | null>(null)
+  const [inputActionState, setInputActionState] = useState<{
+    account: AccountDTO
+    action: AccountActionSpec
+  } | null>(null)
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<AccountDTO | null>(null)
   const [deleting, setDeleting] = useState(false)
@@ -101,46 +109,51 @@ export function AdminAccountsPage() {
 
   const openDetail = async (acc: AccountDTO) => {
     setDetailAccount(acc)
-    setAliasDraft(acc.alias || '')
-    setConcurrencyDraft(String(acc.concurrency_limit ?? 0))
     setDetailSections([])
     try {
       const res = await apiFetch<{ account: AccountDTO; detail_sections: DetailSection[] }>(
         `/api/accounts/${acc.id}`,
       )
       setDetailAccount(res.account)
-      setAliasDraft(res.account.alias || '')
-      setConcurrencyDraft(String(res.account.concurrency_limit ?? 0))
       setDetailSections(res.detail_sections)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '读取详情失败')
     }
   }
 
-  const runAction = async (acc: AccountDTO, actionId: string) => {
-    if (actionId === 'add_models') return
+  const executeAction = async (
+    acc: AccountDTO,
+    actionId: string,
+    params: Record<string, unknown> = {},
+  ) => {
     try {
-      const res = await apiFetch<{ ok: boolean; message: string; data?: { models?: UpstreamModelOption[] } }>(
+      const res = await apiFetch<ActionResultDTO>(
         `/api/accounts/${acc.id}/actions/${actionId}`,
-        { method: 'POST', body: JSON.stringify({}) },
+        { method: 'POST', body: JSON.stringify(params) },
       )
-      if (actionId === 'fetch_upstream') {
-        if (!res.ok) {
-          toast.error(res.message || '从上游获取失败')
-          return
-        }
-        setPickerAccount(acc)
-        setPickerModels(res.data?.models ?? [])
-        setPickerOpen(true)
-        toast.success(res.message || '已从上游获取模型')
+      if (!res.ok) {
+        toast.error(res.message || '操作失败')
         return
       }
-      if (res.ok) toast.success(res.message || '操作完成')
-      else toast.error(res.message || '操作失败')
+      if (res.follow_up) {
+        if (res.message) toast.success(res.message)
+        setFollowUpState({ account: acc, followUp: res.follow_up })
+        return
+      }
+      toast.success(res.message || '操作完成')
       await load()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '执行失败')
     }
+  }
+
+  const triggerAction = (acc: AccountDTO, action: AccountActionSpec) => {
+    if (action.hidden) return
+    if (action.input_fields && action.input_fields.length > 0) {
+      setInputActionState({ account: acc, action })
+      return
+    }
+    void executeAction(acc, action.id)
   }
 
   const runBatch = async (pluginId: string, actionId: string) => {
@@ -375,9 +388,9 @@ export function AdminAccountsPage() {
             <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4">
               <div className="flex flex-wrap gap-2">
                 {(plugins.find((p) => p.id === detailAccount.plugin_id)?.ui_schema?.account_actions || [])
-                  .filter((act) => act.id !== 'add_models' && (!act.region_filter || act.region_filter === detailAccount.region))
+                  .filter((act) => !act.hidden && (!act.region_filter || act.region_filter === detailAccount.region))
                   .map((act) => (
-                    <Button key={act.id} size="sm" variant={act.variant} onClick={() => void runAction(detailAccount, act.id)}>
+                    <Button key={act.id} size="sm" variant={act.variant} onClick={() => triggerAction(detailAccount, act)}>
                       {act.label}
                     </Button>
                   ))}
@@ -401,90 +414,15 @@ export function AdminAccountsPage() {
                   </Button>
                 )}
               </div>
-              <Field>
-                <FieldLabel htmlFor="account-alias">账号别名</FieldLabel>
-                <div className="flex items-center gap-2">
-                  <Input
-                    id="account-alias"
-                    value={aliasDraft}
-                    onChange={(e) => setAliasDraft(e.target.value)}
-                    placeholder="便于识别的备注名称"
-                  />
-                  <Button
-                    size="sm"
-                    disabled={savingAlias}
-                    onClick={async () => {
-                      if (!detailAccount) return
-                      setSavingAlias(true)
-                      try {
-                        const res = await apiFetch<{ account: AccountDTO }>(`/api/accounts/${detailAccount.id}`, {
-                          method: 'PATCH',
-                          body: JSON.stringify({ alias: aliasDraft }),
-                        })
-                        setDetailAccount(res.account)
-                        toast.success('别名已保存')
-                        await load()
-                      } catch (err) {
-                        toast.error(err instanceof Error ? err.message : '保存别名失败')
-                      } finally {
-                        setSavingAlias(false)
-                      }
-                    }}
-                  >
-                    保存别名
-                  </Button>
-                </div>
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="account-concurrency">单账号并发上限</FieldLabel>
-                <div className="flex items-center gap-2">
-                  <Input
-                    id="account-concurrency"
-                    type="number"
-                    min={0}
-                    value={concurrencyDraft}
-                    onChange={(e) => setConcurrencyDraft(e.target.value)}
-                    placeholder="0 表示跟随插件默认"
-                  />
-                  <Button
-                    size="sm"
-                    disabled={savingConcurrency}
-                    onClick={async () => {
-                      if (!detailAccount) return
-                      setSavingConcurrency(true)
-                      try {
-                        const nextLimit = Math.max(0, Math.floor(Number(concurrencyDraft) || 0))
-                        const res = await apiFetch<{ account: AccountDTO }>(`/api/accounts/${detailAccount.id}`, {
-                          method: 'PATCH',
-                          body: JSON.stringify({ concurrency_limit: nextLimit }),
-                        })
-                        setDetailAccount(res.account)
-                        setConcurrencyDraft(String(res.account.concurrency_limit ?? 0))
-                        const detailRes = await apiFetch<{ account: AccountDTO; detail_sections: DetailSection[] }>(
-                          `/api/accounts/${detailAccount.id}`,
-                        )
-                        setDetailAccount(detailRes.account)
-                        setDetailSections(detailRes.detail_sections)
-                        toast.success('单账号并发上限已保存')
-                        await load()
-                      } catch (err) {
-                        toast.error(err instanceof Error ? err.message : '保存并发上限失败')
-                      } finally {
-                        setSavingConcurrency(false)
-                      }
-                    }}
-                  >
-                    保存并发
-                  </Button>
-                </div>
-                <FieldDescription>
-                  0 表示跟随插件默认（当前生效：
-                  {(detailAccount.effective_concurrency_limit ?? detailAccount.concurrency_limit) > 0
-                    ? detailAccount.effective_concurrency_limit ?? detailAccount.concurrency_limit
-                    : '不限'}
-                  ）。
-                </FieldDescription>
-              </Field>
+              <AccountDetailMetaFields
+                account={detailAccount}
+                idPrefix="account"
+                onSaved={async (updated, sections) => {
+                  setDetailAccount(updated)
+                  if (sections) setDetailSections(sections)
+                  await load()
+                }}
+              />
               <Separator />
               <PluginDetailSections sections={detailSections} />
               {detailAccount.last_error && (
@@ -528,13 +466,36 @@ export function AdminAccountsPage() {
 
       <TaskProgressCard taskId={activeTaskId} onClose={() => setActiveTaskId(null)} />
 
-      <UpstreamModelPicker
-        open={pickerOpen}
-        accountId={pickerAccount?.id ?? null}
-        accountLabel={pickerAccount?.alias || pickerAccount?.external_uid || pickerAccount?.id}
-        models={pickerModels}
-        onOpenChange={setPickerOpen}
-        onAdded={() => {
+      <ActionInputSheet
+        open={inputActionState !== null}
+        account={inputActionState?.account ?? null}
+        action={inputActionState?.action ?? null}
+        onOpenChange={(open) => {
+          if (!open) setInputActionState(null)
+        }}
+        onSubmit={executeAction}
+      />
+
+      <ActionFollowUpSheet
+        open={followUpState !== null}
+        accountId={followUpState?.account.id ?? null}
+        accountLabel={
+          followUpState
+            ? followUpState.account.alias ||
+              followUpState.account.external_uid ||
+              followUpState.account.id
+            : undefined
+        }
+        followUp={followUpState?.followUp ?? null}
+        onOpenChange={(open) => {
+          if (!open) setFollowUpState(null)
+        }}
+        onSubmitted={(res) => {
+          if (res.follow_up && followUpState) {
+            setFollowUpState({ account: followUpState.account, followUp: res.follow_up })
+            return
+          }
+          setFollowUpState(null)
           void load()
         }}
       />

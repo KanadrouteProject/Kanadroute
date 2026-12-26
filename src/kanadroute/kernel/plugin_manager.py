@@ -25,6 +25,7 @@ from .plugin_icons import plugin_icon_fields
 from .plugin_installer import (
     InstalledPackage,
     PluginInstallError,
+    check_plugin_compatibility,
     find_missing_dependencies,
     install_missing_dependencies,
     install_zip_archive,
@@ -35,6 +36,33 @@ from .scheduler import KernelScheduler
 from .wal_journal import FileWalJournal
 
 logger = logging.getLogger(__name__)
+
+
+def _expected_submodule_dirs(builtin_dir: Path) -> list[tuple[str, Path]]:
+    """Read expected plugin submodule directories from the repository's `.gitmodules`."""
+    gitmodules = builtin_dir.parent / ".gitmodules"
+    if not gitmodules.is_file():
+        return []
+    prefix = f"{builtin_dir.name}/"
+    items: list[tuple[str, Path]] = []
+    try:
+        text = gitmodules.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line.startswith("path"):
+            continue
+        _, sep, value = line.partition("=")
+        if not sep:
+            continue
+        rel = value.strip().replace("\\", "/")
+        if not rel.startswith(prefix):
+            continue
+        name = rel[len(prefix) :].strip("/")
+        if name and "/" not in name:
+            items.append((name, builtin_dir / name))
+    return items
 
 
 class PluginManager:
@@ -57,6 +85,9 @@ class PluginManager:
         pool_change_hook=None,
         plugin_logs=None,
         on_plugin_changed=None,
+        concurrency=None,
+        model_sync_hook=None,
+        on_migrate_plugin_id=None,
     ) -> None:
         self._db = db
         self.registry = registry
@@ -74,6 +105,9 @@ class PluginManager:
         self._pool_change_hook = pool_change_hook
         self._plugin_logs = plugin_logs
         self._on_plugin_changed = on_plugin_changed
+        self._concurrency = concurrency
+        self._model_sync_hook = model_sync_hook
+        self._on_migrate_plugin_id = on_migrate_plugin_id
         self._lifecycle_lock = asyncio.Lock()
         self._manifest_cache: dict[str, tuple[int, int, PluginManifest]] = {}
         self._inspect_cache: dict[str, tuple[Any, dict[str, Any]]] = {}
@@ -150,6 +184,7 @@ class PluginManager:
                 try:
                     install_dir = Path(rec.install_path)
                     manifest = self._read_manifest_cached(install_dir / "plugin.toml")
+                    check_plugin_compatibility(manifest)
                     deps_dirs = self._deps_search_dirs(rec.id, install_dir, rec.source)
                     missing = find_missing_dependencies(manifest.dependencies, extra_paths=deps_dirs)
                     if missing:
@@ -223,6 +258,8 @@ class PluginManager:
                         alerts=self._alerts,
                         pool_change_hook=self._pool_change_hook,
                         plugin_logs=self._plugin_logs,
+                        model_sync_hook=self._model_sync_hook,
+                        concurrency=self._concurrency,
                     )
                     prepared.append((rec, runtime, ctx))
                 except Exception as exc:
@@ -340,12 +377,11 @@ class PluginManager:
     async def _sync_builtin_records(self, *, warn_missing: bool = False) -> bool:
         if warn_missing and not self._warned_missing_builtins and self.builtin_dir.is_dir():
             self._warned_missing_builtins = True
-            for plugin_id in ("qodercn", "codearts", "traecn", "workbuddy", "apiconnector"):
-                plugin_dir = self.builtin_dir / plugin_id
+            for sub_name, plugin_dir in _expected_submodule_dirs(self.builtin_dir):
                 if not (plugin_dir / "plugin.toml").is_file():
                     logger.warning(
-                        "Builtin plugin '%s' is missing from %s. Run: git submodule update --init --recursive",
-                        plugin_id,
+                        "Builtin plugin submodule '%s' is missing from %s. Run: git submodule update --init --recursive",
+                        sub_name,
                         plugin_dir,
                     )
         scan_dirs = [d for d in (self.builtin_dir, self.extra_plugins_dir) if d is not None and d.is_dir()]
@@ -364,6 +400,21 @@ class PluginManager:
 
         if not discovered:
             return False
+
+        # Data-driven legacy plugin ID migration declared via `replaces_ids` in plugin.toml
+        if self._on_migrate_plugin_id is not None:
+            for manifest, _ in discovered:
+                for old_id in manifest.replaces_ids:
+                    if old_id != manifest.id:
+                        try:
+                            await self._on_migrate_plugin_id(old_id, manifest.id)
+                        except Exception as exc:
+                            logger.warning(
+                                "Failed to migrate legacy plugin id '%s' -> '%s': %s",
+                                old_id,
+                                manifest.id,
+                                exc,
+                            )
 
         dirty = False
         async with self._db.session() as session:
@@ -535,6 +586,7 @@ class PluginManager:
             raise PluginInstallError(f"Plugin '{plugin_id}' not found")
         install_dir = Path(rec.install_path)
         manifest = self._read_manifest_cached(install_dir / "plugin.toml")
+        check_plugin_compatibility(manifest)
         missing = find_missing_dependencies(
             manifest.dependencies,
             extra_paths=self._deps_search_dirs(plugin_id, install_dir, rec.source),
@@ -586,6 +638,8 @@ class PluginManager:
             alerts=self._alerts,
             pool_change_hook=self._pool_change_hook,
             plugin_logs=self._plugin_logs,
+            model_sync_hook=self._model_sync_hook,
+            concurrency=self._concurrency,
         )
         await instance.on_load(ctx)
 
@@ -743,6 +797,11 @@ class PluginManager:
         restart_required = False
 
         async with self._lifecycle_lock:
+            if self._on_migrate_plugin_id is not None:
+                for old_id in manifest.replaces_ids:
+                    if old_id != manifest.id:
+                        await self._on_migrate_plugin_id(old_id, manifest.id)
+
             existing_rt = self.registry.get(manifest.id)
             if existing_rt is not None and (existing_rt.has_native_extensions or pkg.has_native_extensions):
                 restart_required = True

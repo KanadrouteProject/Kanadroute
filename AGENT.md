@@ -55,6 +55,12 @@ Kanadroute/
    - `pytest` 配置使用 `asyncio_mode = "auto"` 与 `asyncio_default_fixture_loop_scope = "function"`。
    - **不再保留任何旧版仓库迁移逻辑**：不要重新引入 `migration/` 目录或 `migrate` 子命令。
 
+### 1.4 微内核边界红线与停机协议
+1. **插件任务默认锁定内核只读**：处理单个插件的功能、上游适配、交互动作、限流/并发策略或 Bug 修复时，默认**严禁修改** `src/kanadroute/`、`packages/kanadroute-sdk/`、`web/src/`。
+2. **SDK 缺口停机审批协议**：若现有 SDK 1.1.0 原语（`ConcurrencyPolicy`、`ActionResult.follow_up` / `refresh_models` / `refresh_pool`、`AccountActionSpec.input_fields` / `hidden`、`UpstreamError.retry_action` / `skip_cooldown`、`validate_account_bundle`、`rank_accounts`、`replaces_ids`）与逃生舱（`get_custom_router()`、`ctx.data_dir`）确实无法满足需求，**必须立即停止编码并向用户汇报「能力缺口 + 跨插件通用原语抽象方案」**，经用户明确批准后，才允许单独提交内核/SDK 变更（禁止与插件业务改动混写）。
+3. **版本纪律与零 `hasattr` 补丁**：禁止在内核中使用 `hasattr(plugin, ...)` 偷加私有钩子；新增通用原语必须递增 `kanadroute-sdk` 次版本号（SemVer），并在依赖新原语的插件 `plugin.toml` 中显式声明 `sdk_version` / `min_kernel_version`（由内核 `check_plugin_compatibility` 强制校验）。
+4. **测试物理归属**：具体插件行为单测一律放在对应插件仓库的 `tests/` 下；主仓 `tests/kernel/` 只验证通用内核机制与 SDK 契约，且每次变更必须通过 [tests/kernel/test_architecture_boundaries.py](tests/kernel/test_architecture_boundaries.py) 自动化边界门禁。
+
 ---
 
 ## 2. 常用开发与校验命令
@@ -68,8 +74,14 @@ git submodule update --init --recursive
 # 1. 启动开发服务（在 Kanadroute/ 下执行）
 uv run kanadroute serve --host 127.0.0.1 --port 8080
 
-# 2. 运行全部后端测试
+# 2. 运行全部后端测试（含微内核边界门禁）
 uv run pytest tests -v
+
+# 2.1 运行微内核边界门禁测试
+uv run pytest tests/kernel/test_architecture_boundaries.py -v
+
+# 2.2 运行官方插件 submodule 各自的单测
+uv run pytest plugins/workbuddy/tests plugins/apiconnector/tests plugins/traecn/tests -v
 
 # 3. 插件脚手架、预检与打包
 uv run kanadroute plugin new my-provider
@@ -359,7 +371,7 @@ uv run kanadroute plugin pack . -o dist/qoder-1.0.0.zip
 
 提交代码或结束任务前，请逐项确认：
 - [ ] 所有修改均位于 `Kanadroute/` 内，未误改外层旧仓库或提交 `data/` 敏感文件。
-- [ ] 涉及后端或插件：`uv run pytest tests -v` 全部通过；若改动模板或新插件，已通过 `uv run kanadroute plugin validate <dir>`。
+- [ ] 涉及后端或插件：`uv run pytest tests -v` 与 `uv run pytest tests/kernel/test_architecture_boundaries.py -v` 全部通过（确保 `src/kanadroute/`、`packages/kanadroute-sdk/`、`web/src/` 无具体插件 ID、私有 `action_id` 硬编码或 `hasattr` 补丁）；若改动插件，对应 `plugins/<id>/tests` 与 `uv run kanadroute plugin validate <dir>` 全部通过。
 - [ ] 涉及前端：`pnpm run build`（`tsc -b && vite build`）返回 0，`shadcn/ui` 静态规则审计输出 `SHADCN_AUDIT_CLEAN`，且业务代码中 **0 处** `@/components/ui/select` 或 `@/components/ui/dialog` 导入。
 - [ ] 插件清单、行为日志标签与面向用户的 UI 文案均为中文，无新增旧版迁移代码。
 - [ ] 关键 UI 改动已在浏览器验证：明暗双主题对比度正常、长短页面与弹窗零挤压（`scrollbar-gutter: stable`）、侧边栏收起/展开平滑、零控制台错误、零未预期 `>= 400` 请求、无水平溢出。

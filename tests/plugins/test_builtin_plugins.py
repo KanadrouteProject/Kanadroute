@@ -30,7 +30,17 @@ def _load_plugin(plugin_dir_name: str):
     return cls(manifest)
 
 
-@pytest.mark.parametrize("name", ["workbuddy", "qodercn", "codearts", "traecn", "apiconnector"])
+def _discover_builtin_names() -> list[str]:
+    if not PLUGINS_ROOT.is_dir():
+        return []
+    return sorted(p.parent.name for p in PLUGINS_ROOT.glob("*/plugin.toml"))
+
+
+_BUILTIN_NAMES = _discover_builtin_names()
+
+
+@pytest.mark.skipif(not _BUILTIN_NAMES, reason="No builtin plugin submodules checked out")
+@pytest.mark.parametrize("name", _BUILTIN_NAMES)
 async def test_builtin_plugin_contracts(name: str, tmp_path: Path) -> None:
     plugin = _load_plugin(name)
     await verify_plugin_contract(plugin, tmp_path)

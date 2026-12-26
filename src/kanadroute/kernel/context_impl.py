@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from ..security.redact import SecretRedactor
 from .alerts import AlertService
+from .concurrency import ConcurrencyManager
 from .pool import AccountPool
 
 
@@ -32,6 +33,8 @@ class ScopedKernelContext:
         alerts: AlertService,
         pool_change_hook=None,
         plugin_logs=None,
+        model_sync_hook=None,
+        concurrency: ConcurrencyManager | None = None,
     ) -> None:
         self.plugin_id = plugin_id
         self.data_dir = data_dir
@@ -45,6 +48,8 @@ class ScopedKernelContext:
         self._alerts = alerts
         self._pool_change_hook = pool_change_hook
         self._plugin_logs = plugin_logs
+        self._model_sync_hook = model_sync_hook
+        self._concurrency = concurrency
 
     def get_config(self) -> BaseModel:
         return self._config_getter()
@@ -136,3 +141,12 @@ class ScopedKernelContext:
 
     async def set_account_credit_cooldown_clear(self, account_id: str) -> None:
         self._pool.clear_credit_cooldown(account_id)
+
+    async def sync_models(self, *, force: bool = True) -> None:
+        if self._model_sync_hook is not None:
+            await self._model_sync_hook(self.plugin_id, force=force)
+
+    def get_active_concurrency(self, bucket_key: str) -> int:
+        if self._concurrency is None:
+            return 0
+        return self._concurrency.active_for_bucket(bucket_key)

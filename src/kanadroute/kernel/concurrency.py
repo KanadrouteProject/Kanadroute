@@ -21,6 +21,7 @@ class ConcurrencyTicket:
     plugin_held: bool = False
     scope_key: str | None = None
     scope_held: bool = False
+    held_buckets: list[str] = field(default_factory=list)
     account_id: str | None = None
     account_held: bool = False
     cancel_scope: anyio.CancelScope | None = None
@@ -39,7 +40,7 @@ class ConcurrencyManager:
         self.wait_timeout = wait_timeout
         self._global_active = 0
         self._plugin_active: dict[str, int] = {}
-        self._scope_active: dict[str, int] = {}
+        self._bucket_active: dict[str, int] = {}
         self._account_active: dict[str, int] = {}
         self._account_tickets: dict[str, dict[str, ConcurrencyTicket]] = {}
         self._waiters: deque[asyncio.Event] = deque()
@@ -49,7 +50,8 @@ class ConcurrencyManager:
         return {
             "global_active": self._global_active,
             "plugin_active": dict(self._plugin_active),
-            "scope_active": dict(self._scope_active),
+            "bucket_active": dict(self._bucket_active),
+            "scope_active": dict(self._bucket_active),
             "account_active": dict(self._account_active),
             "queued": len(self._waiters),
         }
@@ -60,20 +62,25 @@ class ConcurrencyManager:
     def active_for_plugin(self, plugin_id: str) -> int:
         return self._plugin_active.get(plugin_id, 0)
 
+    def active_for_bucket(self, bucket_key: str) -> int:
+        if bucket_key.startswith("account:"):
+            return self._account_active.get(bucket_key[len("account:") :], 0)
+        if bucket_key.startswith("plugin:"):
+            return self._plugin_active.get(bucket_key[len("plugin:") :], 0)
+        return self._bucket_active.get(bucket_key, 0)
+
     def active_for_scope(self, scope_key: str) -> int:
-        return self._scope_active.get(scope_key, 0)
+        return self.active_for_bucket(scope_key)
 
     def _can_take_global(self, limit: int) -> bool:
         return limit <= 0 or self._global_active < limit
 
-    def _can_take_plugin(self, plugin_id: str, limit: int) -> bool:
-        return limit <= 0 or self._plugin_active.get(plugin_id, 0) < limit
-
-    def _can_take_scope(self, scope_key: str | None, limit: int) -> bool:
-        return not scope_key or limit <= 0 or self._scope_active.get(scope_key, 0) < limit
-
-    def _can_take_account(self, account_id: str, limit: int) -> bool:
-        return limit <= 0 or self._account_active.get(account_id, 0) < limit
+    def _bucket_count_locked(self, key: str, plugin_id: str, account_id: str) -> int:
+        if key == f"account:{account_id}":
+            return self._account_active.get(account_id, 0)
+        if key == f"plugin:{plugin_id}":
+            return self._plugin_active.get(plugin_id, 0)
+        return self._bucket_active.get(key, 0)
 
     def _wake_waiters(self) -> None:
         if self._waiters:
@@ -93,6 +100,53 @@ class ConcurrencyManager:
             ticket.global_held = True
             return True
 
+    async def try_acquire_buckets(
+        self,
+        ticket: ConcurrencyTicket,
+        *,
+        plugin_id: str,
+        account_id: str,
+        buckets: list[tuple[str, int]],
+    ) -> tuple[bool, str | None]:
+        """Atomically acquire plugin, account, and all declared custom quota buckets."""
+        async with self._lock:
+            if ticket.account_held and ticket.account_id == account_id:
+                return (True, None)
+            if ticket.account_held:
+                self._unbind_locked(ticket)
+
+            deduped: dict[str, int] = {}
+            for raw_key, raw_limit in buckets:
+                key = str(raw_key or "").strip()
+                if not key:
+                    continue
+                lim = max(0, int(raw_limit))
+                if key not in deduped:
+                    deduped[key] = lim
+                elif lim > 0 and (deduped[key] <= 0 or lim < deduped[key]):
+                    deduped[key] = lim
+
+            for key, lim in deduped.items():
+                if lim > 0 and self._bucket_count_locked(key, plugin_id, account_id) >= lim:
+                    return (False, key)
+
+            self._plugin_active[plugin_id] = self._plugin_active.get(plugin_id, 0) + 1
+            self._account_active[account_id] = self._account_active.get(account_id, 0) + 1
+            plugin_key = f"plugin:{plugin_id}"
+            account_key = f"account:{account_id}"
+            for key in deduped:
+                if key == plugin_key or key == account_key:
+                    continue
+                self._bucket_active[key] = self._bucket_active.get(key, 0) + 1
+                ticket.held_buckets.append(key)
+
+            ticket.plugin_id = plugin_id
+            ticket.plugin_held = True
+            ticket.account_id = account_id
+            ticket.account_held = True
+            self._account_tickets.setdefault(account_id, {})[ticket.ticket_id] = ticket
+            return (True, None)
+
     async def try_bind_account_with_reason(
         self,
         ticket: ConcurrencyTicket,
@@ -104,29 +158,27 @@ class ConcurrencyManager:
         scope_key: str | None = None,
         scope_limit: int = 0,
     ) -> tuple[bool, str | None]:
-        async with self._lock:
-            if ticket.account_held and ticket.account_id == account_id:
-                return (True, None)
-            if ticket.account_held:
-                self._unbind_locked(ticket)
-            if not self._can_take_plugin(plugin_id, plugin_limit):
-                return (False, "plugin_limit")
-            if not self._can_take_scope(scope_key, scope_limit):
-                return (False, "scope_limit")
-            if not self._can_take_account(account_id, account_limit):
-                return (False, "account_limit")
-            self._plugin_active[plugin_id] = self._plugin_active.get(plugin_id, 0) + 1
-            if scope_key:
-                self._scope_active[scope_key] = self._scope_active.get(scope_key, 0) + 1
-                ticket.scope_key = scope_key
-                ticket.scope_held = True
-            self._account_active[account_id] = self._account_active.get(account_id, 0) + 1
-            ticket.plugin_id = plugin_id
-            ticket.plugin_held = True
-            ticket.account_id = account_id
-            ticket.account_held = True
-            self._account_tickets.setdefault(account_id, {})[ticket.ticket_id] = ticket
+        plugin_key = f"plugin:{plugin_id}"
+        account_key = f"account:{account_id}"
+        buckets: list[tuple[str, int]] = [(plugin_key, plugin_limit)]
+        if scope_key:
+            buckets.append((scope_key, scope_limit))
+        buckets.append((account_key, account_limit))
+        bound, failed_key = await self.try_acquire_buckets(
+            ticket,
+            plugin_id=plugin_id,
+            account_id=account_id,
+            buckets=buckets,
+        )
+        if bound:
             return (True, None)
+        if failed_key == plugin_key:
+            return (False, "plugin_limit")
+        if scope_key and failed_key == scope_key:
+            return (False, "scope_limit")
+        if failed_key == account_key:
+            return (False, "account_limit")
+        return (False, failed_key)
 
     async def try_bind_account(
         self,
@@ -163,12 +215,20 @@ class ConcurrencyManager:
             else:
                 self._plugin_active[ticket.plugin_id] = cur
             ticket.plugin_held = False
+        if ticket.held_buckets:
+            for key in ticket.held_buckets:
+                cur = self._bucket_active.get(key, 0) - 1
+                if cur <= 0:
+                    self._bucket_active.pop(key, None)
+                else:
+                    self._bucket_active[key] = cur
+            ticket.held_buckets.clear()
         if ticket.scope_held and ticket.scope_key:
-            cur = self._scope_active.get(ticket.scope_key, 0) - 1
+            cur = self._bucket_active.get(ticket.scope_key, 0) - 1
             if cur <= 0:
-                self._scope_active.pop(ticket.scope_key, None)
+                self._bucket_active.pop(ticket.scope_key, None)
             else:
-                self._scope_active[ticket.scope_key] = cur
+                self._bucket_active[ticket.scope_key] = cur
             ticket.scope_held = False
             ticket.scope_key = None
         if ticket.account_held and ticket.account_id:

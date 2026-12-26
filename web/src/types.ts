@@ -138,6 +138,42 @@ export interface AccountActionSpec {
   supports_batch: boolean
   region_filter?: string | null
   icon?: string
+  hidden?: boolean
+  input_fields?: FieldHint[]
+  submit_label?: string
+}
+
+export interface ActionFollowUpOption {
+  value: string
+  label: string
+  description?: string
+  disabled?: boolean
+  badge?: string | null
+}
+
+export interface ActionFollowUp {
+  kind: 'multi_select' | 'form' | 'copy_text'
+  title: string
+  description?: string
+  submit_action_id?: string | null
+  submit_label?: string
+  submit_field?: string
+  select_all_label?: string
+  empty_title?: string
+  empty_description?: string
+  options?: ActionFollowUpOption[]
+  fields?: FieldHint[]
+  copy_text?: string
+}
+
+export interface ActionResultDTO {
+  ok: boolean
+  message: string
+  status?: string
+  data?: Record<string, unknown>
+  refresh_models?: boolean
+  refresh_pool?: boolean
+  follow_up?: ActionFollowUp | null
 }
 
 export interface SettingsSectionSpec {
