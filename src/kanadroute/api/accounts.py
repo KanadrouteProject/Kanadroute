@@ -584,6 +584,11 @@ async def run_single_action(
         await kernel.pool.update_state(account_id, res.state_patch)
     if res.quota and res.quota.total_remaining is not None:
         await kernel.pool.update_state(account_id, {"credits_remaining": res.quota.total_remaining})
+    if res.ok and action_id == "add_models":
+        try:
+            await kernel.sync_plugin_models(ctx.plugin_id, force=True, trigger="account_change")
+        except Exception:
+            kernel._model_cache.pop(ctx.plugin_id, None)
     await kernel.plugin_logs.record(
         ctx.plugin_id,
         "action.execute",

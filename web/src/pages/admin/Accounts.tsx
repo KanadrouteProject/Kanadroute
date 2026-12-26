@@ -23,6 +23,7 @@ import { Separator } from '@/components/ui/separator'
 import { Field, FieldLabel } from '@/components/ui/field'
 import { PluginAuthWizard } from '@/components/plugins/PluginAuthWizard'
 import { PluginDetailSections } from '@/components/plugins/PluginDetailSections'
+import { UpstreamModelPicker, type UpstreamModelOption } from '@/components/plugins/UpstreamModelPicker'
 import { TaskProgressCard } from '@/components/layout/TaskProgressCard'
 import { usePluginNav } from '@/context/plugin-nav'
 import { apiFetch } from '@/lib/api'
@@ -51,6 +52,9 @@ export function AdminAccountsPage() {
   const [detailSections, setDetailSections] = useState<DetailSection[]>([])
   const [aliasDraft, setAliasDraft] = useState('')
   const [savingAlias, setSavingAlias] = useState(false)
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [pickerAccount, setPickerAccount] = useState<AccountDTO | null>(null)
+  const [pickerModels, setPickerModels] = useState<UpstreamModelOption[]>([])
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null)
 
   const load = async () => {
@@ -93,11 +97,23 @@ export function AdminAccountsPage() {
   }
 
   const runAction = async (acc: AccountDTO, actionId: string) => {
+    if (actionId === 'add_models') return
     try {
-      const res = await apiFetch<{ ok: boolean; message: string }>(
+      const res = await apiFetch<{ ok: boolean; message: string; data?: { models?: UpstreamModelOption[] } }>(
         `/api/accounts/${acc.id}/actions/${actionId}`,
         { method: 'POST', body: JSON.stringify({}) },
       )
+      if (actionId === 'fetch_upstream') {
+        if (!res.ok) {
+          toast.error(res.message || '从上游获取失败')
+          return
+        }
+        setPickerAccount(acc)
+        setPickerModels(res.data?.models ?? [])
+        setPickerOpen(true)
+        toast.success(res.message || '已从上游获取模型')
+        return
+      }
       if (res.ok) toast.success(res.message || '操作完成')
       else toast.error(res.message || '操作失败')
       await load()
@@ -386,7 +402,7 @@ export function AdminAccountsPage() {
             <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4">
               <div className="flex flex-wrap gap-2">
                 {(plugins.find((p) => p.id === detailAccount.plugin_id)?.ui_schema?.account_actions || [])
-                  .filter((act) => !act.region_filter || act.region_filter === detailAccount.region)
+                  .filter((act) => act.id !== 'add_models' && (!act.region_filter || act.region_filter === detailAccount.region))
                   .map((act) => (
                     <Button key={act.id} size="sm" variant={act.variant} onClick={() => void runAction(detailAccount, act.id)}>
                       {act.label}
@@ -464,6 +480,17 @@ export function AdminAccountsPage() {
       </Sheet>
 
       <TaskProgressCard taskId={activeTaskId} onClose={() => setActiveTaskId(null)} />
+
+      <UpstreamModelPicker
+        open={pickerOpen}
+        accountId={pickerAccount?.id ?? null}
+        accountLabel={pickerAccount?.alias || pickerAccount?.external_uid || pickerAccount?.id}
+        models={pickerModels}
+        onOpenChange={setPickerOpen}
+        onAdded={() => {
+          void load()
+        }}
+      />
     </div>
   )
 }

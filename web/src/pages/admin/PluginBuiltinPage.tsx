@@ -57,6 +57,7 @@ import { PluginAuthWizard } from '@/components/plugins/PluginAuthWizard'
 import { PluginDetailSections } from '@/components/plugins/PluginDetailSections'
 import { SchemaFormRenderer } from '@/components/plugins/SchemaFormRenderer'
 import { PluginGlyph } from '@/components/plugins/PluginGlyph'
+import { UpstreamModelPicker, type UpstreamModelOption } from '@/components/plugins/UpstreamModelPicker'
 import { usePluginNav } from '@/context/plugin-nav'
 import { apiFetch } from '@/lib/api'
 import { formatDateTime } from '@/lib/format'
@@ -140,6 +141,9 @@ export function PluginBuiltinPage() {
   const [detailSections, setDetailSections] = useState<DetailSection[]>([])
   const [aliasDraft, setAliasDraft] = useState('')
   const [savingAlias, setSavingAlias] = useState(false)
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [pickerAccount, setPickerAccount] = useState<AccountDTO | null>(null)
+  const [pickerModels, setPickerModels] = useState<UpstreamModelOption[]>([])
 
   // Plugin config sheet
   const [cfgOpen, setCfgOpen] = useState(false)
@@ -234,10 +238,21 @@ export function PluginBuiltinPage() {
     const key = `${acc.id}:${actionId}`
     setBusyActionKey(key)
     try {
-      const res = await apiFetch<{ ok: boolean; message: string }>(
+      const res = await apiFetch<{ ok: boolean; message: string; data?: { models?: UpstreamModelOption[] } }>(
         `/api/accounts/${acc.id}/actions/${actionId}`,
         { method: 'POST', body: JSON.stringify({}) },
       )
+      if (actionId === 'fetch_upstream') {
+        if (!res.ok) {
+          toast.error(res.message || '从上游获取失败')
+          return
+        }
+        setPickerAccount(acc)
+        setPickerModels(res.data?.models ?? [])
+        setPickerOpen(true)
+        toast.success(res.message || '已从上游获取模型')
+        return
+      }
       if (res.ok) toast.success(res.message || '操作已完成')
       else toast.error(res.message || '操作失败')
       await Promise.all([load(), refreshPluginNav()])
@@ -249,6 +264,7 @@ export function PluginBuiltinPage() {
   }
 
   const triggerAction = (acc: AccountDTO, action: AccountActionSpec) => {
+    if (action.id === 'add_models') return
     if (action.confirm_message) {
       setConfirmAction({ account: acc, action })
       return
@@ -779,7 +795,7 @@ export function PluginBuiltinPage() {
             <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4">
               <div className="flex flex-wrap gap-2">
                 {allActions
-                  .filter((act) => !act.region_filter || act.region_filter === detailAccount.region)
+                  .filter((act) => act.id !== 'add_models' && (!act.region_filter || act.region_filter === detailAccount.region))
                   .map((act) => (
                     <Button
                       key={act.id}
@@ -993,6 +1009,18 @@ export function PluginBuiltinPage() {
       </AlertDialog>
 
       <TaskProgressCard taskId={activeTaskId} onClose={() => setActiveTaskId(null)} />
+
+      <UpstreamModelPicker
+        open={pickerOpen}
+        accountId={pickerAccount?.id ?? null}
+        accountLabel={pickerAccount?.alias || pickerAccount?.external_uid || pickerAccount?.id}
+        models={pickerModels}
+        onOpenChange={setPickerOpen}
+        onAdded={() => {
+          void load()
+          void refreshPluginNav()
+        }}
+      />
     </div>
   )
 }
