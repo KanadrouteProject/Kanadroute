@@ -37,6 +37,31 @@ class PluginLogStore:
             return value
         return self._redactor.redact(str(value))[:500]
 
+    def build_record(
+        self,
+        plugin_id: str,
+        action: str,
+        message: str,
+        *,
+        level: str = "info",
+        status: str = "ok",
+        account_id: str | None = None,
+        detail: dict[str, Any] | None = None,
+    ) -> PluginLog:
+        safe_msg = self._redactor.redact(str(message or ""))[:1000]
+        safe_detail = self._sanitize_value(detail or {})
+        if not isinstance(safe_detail, dict):
+            safe_detail = {"value": safe_detail}
+        return PluginLog(
+            plugin_id=str(plugin_id)[:64],
+            account_id=str(account_id)[:36] if account_id else None,
+            action=str(action)[:64],
+            level=str(level)[:16],
+            status=str(status)[:16],
+            message=safe_msg,
+            detail_json=safe_detail,
+        )
+
     async def record(
         self,
         plugin_id: str,
@@ -49,25 +74,42 @@ class PluginLogStore:
         detail: dict[str, Any] | None = None,
     ) -> None:
         try:
-            safe_msg = self._redactor.redact(str(message or ""))[:1000]
-            safe_detail = self._sanitize_value(detail or {})
-            if not isinstance(safe_detail, dict):
-                safe_detail = {"value": safe_detail}
+            row = self.build_record(
+                plugin_id,
+                action,
+                message,
+                level=level,
+                status=status,
+                account_id=account_id,
+                detail=detail,
+            )
             async with self._db.session() as session:
-                session.add(
-                    PluginLog(
-                        plugin_id=str(plugin_id)[:64],
-                        account_id=str(account_id)[:36] if account_id else None,
-                        action=str(action)[:64],
-                        level=str(level)[:16],
-                        status=str(status)[:16],
-                        message=safe_msg,
-                        detail_json=safe_detail,
-                    )
-                )
+                session.add(row)
                 await session.commit()
         except Exception as exc:
             logger.warning("Failed to record plugin log (%s/%s): %s", plugin_id, action, exc)
+
+    async def record_many(self, entries: list[dict[str, Any]]) -> None:
+        if not entries:
+            return
+        try:
+            rows = [
+                self.build_record(
+                    str(e["plugin_id"]),
+                    str(e["action"]),
+                    str(e["message"]),
+                    level=str(e.get("level", "info")),
+                    status=str(e.get("status", "ok")),
+                    account_id=e.get("account_id"),
+                    detail=e.get("detail"),
+                )
+                for e in entries
+            ]
+            async with self._db.session() as session:
+                session.add_all(rows)
+                await session.commit()
+        except Exception as exc:
+            logger.warning("Failed to record %d plugin logs: %s", len(entries), exc)
 
     async def query(
         self,

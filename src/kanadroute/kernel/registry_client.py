@@ -12,6 +12,7 @@ from sqlalchemy import select
 
 from ..db.engine import Database
 from ..db.models import PluginRecord, PluginRegistrySource
+from .http_factory import get_shared_ssl_context
 from .plugin_installer import PluginInstallError
 from .plugin_manager import PluginManager
 
@@ -30,7 +31,11 @@ class PluginRegistryClient:
                 raise PluginInstallError("Registry source not found")
             url = src.index_url
 
-        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+        async with httpx.AsyncClient(
+            verify=get_shared_ssl_context(http2=False),
+            timeout=15.0,
+            follow_redirects=True,
+        ) as client:
             resp = await client.get(url)
             if resp.status_code != 200:
                 err = f"Failed to fetch registry index: HTTP {resp.status_code}"
@@ -117,7 +122,11 @@ class PluginRegistryClient:
             raise PluginInstallError("Invalid plugin download_url")
         expected_sha = str(entry.get("sha256") or "").strip().lower()
 
-        async with httpx.AsyncClient(timeout=60.0, follow_redirects=True) as client:
+        async with httpx.AsyncClient(
+            verify=get_shared_ssl_context(http2=False),
+            timeout=60.0,
+            follow_redirects=True,
+        ) as client:
             resp = await client.get(dl_url)
             if resp.status_code != 200:
                 raise PluginInstallError(f"Failed to download plugin archive: HTTP {resp.status_code}")

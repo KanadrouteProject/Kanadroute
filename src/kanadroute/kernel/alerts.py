@@ -17,6 +17,7 @@ from sqlalchemy import select
 from ..db.engine import Database
 from ..db.models import AlertWebhook
 from ..security.keystore import Keystore
+from .http_factory import get_shared_ssl_context
 
 logger = logging.getLogger(__name__)
 
@@ -113,7 +114,10 @@ class AlertService:
         self._db = db
         self._keystore = keystore
         self._last_sent: dict[str, float] = {}
-        self._http = httpx.AsyncClient(timeout=httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0))
+        self._http = httpx.AsyncClient(
+            verify=get_shared_ssl_context(http2=False),
+            timeout=httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0),
+        )
 
     async def close(self) -> None:
         await self._http.aclose()

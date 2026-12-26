@@ -102,8 +102,11 @@ def _requirement_satisfied(req: Requirement, *, search_paths: list[str] | None =
 
 
 def find_missing_dependencies(deps: list[str], *, extra_paths: list[Path] | None = None) -> list[str]:
+    if not deps:
+        return []
     missing: list[str] = []
     search_paths = [str(p.resolve()) for p in extra_paths or [] if p.is_dir()]
+    extra_versions: dict[str, str] | None = None
     for raw in deps:
         spec = raw.strip()
         if not spec:
@@ -121,8 +124,22 @@ def find_missing_dependencies(deps: list[str], *, extra_paths: list[Path] | None
             raise PluginInstallError(f"Direct URL dependencies are forbidden: '{spec}'")
         if _requirement_satisfied(req):
             continue
-        if search_paths and _requirement_satisfied(req, search_paths=search_paths):
-            continue
+        if search_paths:
+            if extra_versions is None:
+                extra_versions = {}
+                try:
+                    for dist in importlib.metadata.distributions(path=search_paths):
+                        dist_name = _normalize_dist_name(dist.metadata.get("Name") or "")
+                        if dist_name and dist_name not in extra_versions and dist.version:
+                            extra_versions[dist_name] = dist.version
+                except Exception:
+                    pass
+            installed_ver = extra_versions.get(_normalize_dist_name(req.name))
+            try:
+                if installed_ver and (not req.specifier or Version(installed_ver) in req.specifier):
+                    continue
+            except Exception:
+                pass
         missing.append(spec)
     return missing
 

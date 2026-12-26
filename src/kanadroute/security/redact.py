@@ -35,13 +35,19 @@ class SecretRedactor:
 
     def __init__(self) -> None:
         self._secrets: set[str] = set()
+        self._pattern: re.Pattern[str] | None = None
         self._lock = threading.Lock()
 
     def register(self, values: list[str]) -> None:
         with self._lock:
+            changed = False
             for val in values:
-                if val and isinstance(val, str) and len(val) >= 8:
+                if val and isinstance(val, str) and len(val) >= 8 and val not in self._secrets:
                     self._secrets.add(val)
+                    changed = True
+            if changed:
+                ordered = sorted(self._secrets, key=len, reverse=True)
+                self._pattern = re.compile("|".join(re.escape(s) for s in ordered))
 
     def redact(self, text: str) -> str:
         if not text:
@@ -50,10 +56,9 @@ class SecretRedactor:
         out = _BEARER_RE.sub(r"\1***", out)
         out = _JWT_RE.sub("eyJ***", out)
         with self._lock:
-            secrets_snapshot = sorted(self._secrets, key=len, reverse=True)
-        for secret in secrets_snapshot:
-            if secret in out:
-                out = out.replace(secret, "***")
+            pattern = self._pattern
+        if pattern is not None:
+            out = pattern.sub("***", out)
         return out
 
 

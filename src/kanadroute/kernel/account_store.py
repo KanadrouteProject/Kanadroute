@@ -112,6 +112,34 @@ class StoredAccount:
     created_at: datetime = field(default_factory=utcnow)
     updated_at: datetime = field(default_factory=utcnow)
 
+    def clone(self) -> StoredAccount:
+        return StoredAccount(
+            plugin_id=self.plugin_id,
+            id=self.id,
+            external_uid=self.external_uid,
+            region=self.region,
+            alias=self.alias,
+            kind=self.kind,
+            device_id=self.device_id,
+            email=self.email,
+            status=self.status,
+            enabled=self.enabled,
+            manual_disabled=self.manual_disabled,
+            manual_until=self.manual_until,
+            manual_reason=self.manual_reason,
+            reauth_required=self.reauth_required,
+            auth_error_code=self.auth_error_code,
+            auth_error_at=self.auth_error_at,
+            cred_generation=self.cred_generation,
+            concurrency_limit=self.concurrency_limit,
+            checkin_enabled=self.checkin_enabled,
+            state_json=dict(self.state_json) if isinstance(self.state_json, dict) else {},
+            last_error=self.last_error,
+            secrets=dict(self.secrets) if isinstance(self.secrets, dict) else {},
+            created_at=self.created_at,
+            updated_at=self.updated_at,
+        )
+
     def to_context(self) -> AccountContext:
         return AccountContext(
             id=self.id,
@@ -143,6 +171,8 @@ class JsonAccountStore:
         self._keystore = keystore
         self._lock = asyncio.Lock()
         self._id_to_plugin: dict[str, str] = {}
+        self._account_cache: dict[Path, tuple[int, int, StoredAccount]] = {}
+        self._meta_cache: dict[Path, tuple[int, int, tuple[str, bool, bool, bool]]] = {}
 
     def plugin_accounts_dir(self, plugin_id: str) -> Path:
         pid = _validate_safe_segment(plugin_id, "plugin_id")
@@ -190,13 +220,31 @@ class JsonAccountStore:
         }
 
     def _deserialize(self, path: Path, fallback_plugin_id: str) -> StoredAccount | None:
+        resolved = path.resolve()
         try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
+            st = resolved.stat()
+        except OSError:
+            self._account_cache.pop(resolved, None)
+            self._meta_cache.pop(resolved, None)
+            return None
+        mtime_ns, size = st.st_mtime_ns, st.st_size
+        cached = self._account_cache.get(resolved)
+        if cached is not None and cached[0] == mtime_ns and cached[1] == size:
+            rec = cached[2]
+            self._id_to_plugin[rec.id] = rec.plugin_id
+            return rec.clone()
+
+        try:
+            raw = json.loads(resolved.read_text(encoding="utf-8"))
         except Exception as exc:
-            logger.warning("Failed to parse account JSON %s: %s", path, exc)
+            logger.warning("Failed to parse account JSON %s: %s", resolved, exc)
+            self._account_cache.pop(resolved, None)
+            self._meta_cache.pop(resolved, None)
             return None
         if not isinstance(raw, dict):
-            logger.warning("Ignoring non-object account JSON %s", path)
+            logger.warning("Ignoring non-object account JSON %s", resolved)
+            self._account_cache.pop(resolved, None)
+            self._meta_cache.pop(resolved, None)
             return None
 
         secrets: dict[str, Any] = {}
@@ -205,7 +253,7 @@ class JsonAccountStore:
             try:
                 secrets = self._keystore.decrypt_json(base64.b64decode(enc_b64))
             except Exception as exc:
-                logger.warning("Failed to decrypt secrets in %s: %s", path, exc)
+                logger.warning("Failed to decrypt secrets in %s: %s", resolved, exc)
                 secrets = {}
         elif isinstance(raw.get("secrets"), dict):
             secrets = dict(raw["secrets"])
@@ -214,7 +262,7 @@ class JsonAccountStore:
         if not isinstance(state, dict):
             state = raw.get("state_json") if isinstance(raw.get("state_json"), dict) else {}
 
-        acc_id = str(raw.get("id") or path.stem)
+        acc_id = str(raw.get("id") or resolved.stem)
         pid = str(raw.get("plugin_id") or fallback_plugin_id)
         rec = StoredAccount(
             id=acc_id,
@@ -243,7 +291,54 @@ class JsonAccountStore:
             updated_at=_parse_dt(raw.get("updated_at")) or utcnow(),
         )
         self._id_to_plugin[rec.id] = rec.plugin_id
-        return rec
+        self._account_cache[resolved] = (mtime_ns, size, rec)
+        self._meta_cache[resolved] = (
+            mtime_ns,
+            size,
+            (rec.plugin_id, rec.enabled, rec.manual_disabled, rec.reauth_required),
+        )
+        return rec.clone()
+
+    def _deserialize_meta(
+        self, path: Path, fallback_plugin_id: str
+    ) -> tuple[str, bool, bool, bool] | None:
+        resolved = path.resolve()
+        try:
+            st = resolved.stat()
+        except OSError:
+            self._account_cache.pop(resolved, None)
+            self._meta_cache.pop(resolved, None)
+            return None
+        mtime_ns, size = st.st_mtime_ns, st.st_size
+        cached_meta = self._meta_cache.get(resolved)
+        if cached_meta is not None and cached_meta[0] == mtime_ns and cached_meta[1] == size:
+            return cached_meta[2]
+        cached_acc = self._account_cache.get(resolved)
+        if cached_acc is not None and cached_acc[0] == mtime_ns and cached_acc[1] == size:
+            rec = cached_acc[2]
+            meta = (rec.plugin_id, rec.enabled, rec.manual_disabled, rec.reauth_required)
+            self._meta_cache[resolved] = (mtime_ns, size, meta)
+            return meta
+        try:
+            raw = json.loads(resolved.read_text(encoding="utf-8"))
+        except Exception as exc:
+            logger.warning("Failed to parse account JSON metadata %s: %s", resolved, exc)
+            self._account_cache.pop(resolved, None)
+            self._meta_cache.pop(resolved, None)
+            return None
+        if not isinstance(raw, dict):
+            self._account_cache.pop(resolved, None)
+            self._meta_cache.pop(resolved, None)
+            return None
+        pid = str(raw.get("plugin_id") or fallback_plugin_id)
+        meta = (
+            pid,
+            bool(raw.get("enabled", True)),
+            bool(raw.get("manual_disabled", False)),
+            bool(raw.get("reauth_required", False)),
+        )
+        self._meta_cache[resolved] = (mtime_ns, size, meta)
+        return meta
 
     def _find_path_sync(self, account_id: str, plugin_id: str | None = None) -> tuple[Path, str] | None:
         try:
@@ -320,9 +415,20 @@ class JsonAccountStore:
         record.plugin_id = _validate_safe_segment(record.plugin_id, "plugin_id")
         record.id = _validate_safe_segment(record.id, "account_id")
         record.updated_at = utcnow()
-        path = self.account_file_path(record.plugin_id, record.id)
+        path = self.account_file_path(record.plugin_id, record.id).resolve()
         _atomic_write_json(path, self._serialize(record))
         self._id_to_plugin[record.id] = record.plugin_id
+        try:
+            st = path.stat()
+            self._account_cache[path] = (st.st_mtime_ns, st.st_size, record.clone())
+            self._meta_cache[path] = (
+                st.st_mtime_ns,
+                st.st_size,
+                (record.plugin_id, bool(record.enabled), bool(record.manual_disabled), bool(record.reauth_required)),
+            )
+        except OSError:
+            self._account_cache.pop(path, None)
+            self._meta_cache.pop(path, None)
         return record
 
     async def get(self, account_id: str, *, plugin_id: str | None = None) -> StoredAccount | None:
@@ -384,6 +490,9 @@ class JsonAccountStore:
             path, pid = found
             rec = self._deserialize(path, pid)
             path.unlink(missing_ok=True)
+            resolved = path.resolve()
+            self._account_cache.pop(resolved, None)
+            self._meta_cache.pop(resolved, None)
             self._id_to_plugin.pop(account_id, None)
             # Clean up this account's WAL directory under the owning plugin
             wal_dir = (self._plugins_data_dir / pid / "wal" / account_id).resolve()
@@ -398,6 +507,9 @@ class JsonAccountStore:
             removed = 0
             if acc_dir.is_dir():
                 for f in acc_dir.glob("*.json"):
+                    resolved = f.resolve()
+                    self._account_cache.pop(resolved, None)
+                    self._meta_cache.pop(resolved, None)
                     self._id_to_plugin.pop(f.stem, None)
                     removed += 1
                 shutil.rmtree(acc_dir, ignore_errors=True)
@@ -408,13 +520,27 @@ class JsonAccountStore:
 
     async def counts_by_plugin(self) -> dict[str, dict[str, int]]:
         summary: dict[str, dict[str, int]] = {}
-        for acc in self._list_sync():
-            bucket = summary.setdefault(
-                acc.plugin_id, {"total": 0, "healthy": 0, "reauth_required": 0}
-            )
-            bucket["total"] += 1
-            if acc.reauth_required:
-                bucket["reauth_required"] += 1
-            elif acc.enabled and not acc.manual_disabled:
-                bucket["healthy"] += 1
+        if not self._plugins_data_dir.is_dir():
+            return summary
+        for child in sorted(self._plugins_data_dir.iterdir()):
+            if not child.is_dir() or child.name.startswith("."):
+                continue
+            acc_dir = child / "accounts"
+            if not acc_dir.is_dir():
+                continue
+            for file_path in acc_dir.glob("*.json"):
+                if not file_path.is_file():
+                    continue
+                meta = self._deserialize_meta(file_path, child.name)
+                if meta is None:
+                    continue
+                pid, enabled, manual_disabled, reauth_required = meta
+                bucket = summary.setdefault(
+                    pid, {"total": 0, "healthy": 0, "reauth_required": 0}
+                )
+                bucket["total"] += 1
+                if reauth_required:
+                    bucket["reauth_required"] += 1
+                elif enabled and not manual_disabled:
+                    bucket["healthy"] += 1
         return summary

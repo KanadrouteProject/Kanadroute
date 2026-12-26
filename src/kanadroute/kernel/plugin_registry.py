@@ -32,9 +32,34 @@ class PluginRuntime:
     in_flight: int = 0
     draining: bool = False
     drain_event: asyncio.Event = field(default_factory=asyncio.Event)
+    ui_schema_cache: Any = None
+    ui_schema_json_cache: dict[str, Any] | None = None
+    config_schema_json_cache: dict[str, Any] | None = None
+    icon_fields_cache: dict[str, Any] | None = None
 
     def __post_init__(self) -> None:
         self.drain_event.set()
+
+    def get_ui_schema(self) -> Any:
+        if self.ui_schema_cache is None:
+            self.ui_schema_cache = self.instance.get_ui_schema()
+        return self.ui_schema_cache
+
+    def get_ui_schema_json(self) -> dict[str, Any]:
+        if self.ui_schema_json_cache is None:
+            self.ui_schema_json_cache = self.get_ui_schema().model_dump(mode="json")
+        return self.ui_schema_json_cache
+
+    def get_config_schema_json(self) -> dict[str, Any]:
+        if self.config_schema_json_cache is None:
+            self.config_schema_json_cache = self.instance.get_config_model().model_json_schema()
+        return self.config_schema_json_cache
+
+    def invalidate_caches(self) -> None:
+        self.ui_schema_cache = None
+        self.ui_schema_json_cache = None
+        self.config_schema_json_cache = None
+        self.icon_fields_cache = None
 
     def enter(self) -> bool:
         if self.draining or self.status != "active":

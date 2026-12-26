@@ -7,12 +7,12 @@ from datetime import datetime, timezone
 import logging
 from typing import Any
 
-from kanadroute_sdk import ModelDescriptor
+from kanadroute_sdk import AccountContext, ModelDescriptor
 from sqlalchemy import select
 
 from .config import Settings
 from .db.engine import Database
-from .db.models import ModelRoute, PluginConfig, PluginLog, PluginRecord, SystemSetting
+from .db.models import AccountAlias, ModelRoute, PluginConfig, PluginLog, PluginRecord, SystemSetting
 from .gateway.dispatcher import AuthContext, GatewayDispatcher
 from .kernel.account_aliases import AccountAliasStore
 from .kernel.account_store import JsonAccountStore
@@ -35,6 +35,30 @@ from .security.redact import SecretRedactor, SecretRedactFilter
 from .security.session import load_or_create_session_secret
 
 logger = logging.getLogger(__name__)
+
+_MODEL_FETCH_CONCURRENCY = 8
+_MODEL_FETCH_TIMEOUT = 20.0
+
+
+def _select_region_accounts(
+    regions: list[str], accounts: list[AccountContext]
+) -> list[tuple[str, AccountContext]]:
+    """Select one eligible account per matching region without calling fetch_models when logged out."""
+    if not accounts:
+        return []
+    effective_regions = regions or ["default"]
+    if len(effective_regions) == 1:
+        region = effective_regions[0]
+        chosen = next((a for a in accounts if a.region == region), None) or accounts[0]
+        return [(region, chosen)]
+    matched = [
+        (r, acc)
+        for r in effective_regions
+        if (acc := next((a for a in accounts if a.region == r), None)) is not None
+    ]
+    if matched:
+        return matched
+    return [(effective_regions[0], accounts[0])]
 
 
 class KanadrouteKernel:
@@ -100,6 +124,7 @@ class KanadrouteKernel:
             "per_plugin": {},
         }
         self._startup_sync_task: asyncio.Task[Any] | None = None
+        self._plugin_sync_tasks: dict[str, asyncio.Task[Any]] = {}
 
     async def start(self) -> None:
         root_logger = logging.getLogger()
@@ -126,7 +151,36 @@ class KanadrouteKernel:
         plugins_data = self.data_dir / "plugins"
         old_dir = plugins_data / old_id
         new_dir = plugins_data / new_id
-        if old_dir.is_dir() and not new_dir.exists():
+
+        has_old_dir = old_dir.is_dir() and not new_dir.exists()
+        if not has_old_dir:
+            async with self.db.session() as session:
+                has_legacy = (
+                    await session.get(PluginRecord, old_id) is not None
+                    or await session.get(PluginConfig, old_id) is not None
+                    or (
+                        await session.execute(
+                            select(ModelRoute.id).where(ModelRoute.plugin_id == old_id).limit(1)
+                        )
+                    ).first()
+                    is not None
+                    or (
+                        await session.execute(
+                            select(PluginLog.id).where(PluginLog.plugin_id == old_id).limit(1)
+                        )
+                    ).first()
+                    is not None
+                    or (
+                        await session.execute(
+                            select(AccountAlias.id).where(AccountAlias.plugin_id == old_id).limit(1)
+                        )
+                    ).first()
+                    is not None
+                )
+            if not has_legacy:
+                return
+
+        if has_old_dir:
             shutil.move(str(old_dir), str(new_dir))
         await self.account_aliases.remap_plugin_id(old_id, new_id)
         async with self.db.session() as session:
@@ -181,11 +235,35 @@ class KanadrouteKernel:
     async def _run_startup_model_sync(self) -> None:
         try:
             await self.sync_plugin_models(force=True, trigger="startup")
+        except asyncio.CancelledError:
+            raise
         except Exception as exc:
             logger.warning("Startup model sync failed: %s", exc)
 
+    async def _run_plugin_model_sync(self, plugin_id: str, *, trigger: str = "plugin_load") -> None:
+        current = asyncio.current_task()
+        try:
+            await self.sync_plugin_models(plugin_id=plugin_id, force=True, trigger=trigger)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("Background model sync failed for '%s': %s", plugin_id, exc)
+        finally:
+            if self._plugin_sync_tasks.get(plugin_id) is current:
+                self._plugin_sync_tasks.pop(plugin_id, None)
+
+    def _schedule_plugin_model_sync(self, plugin_id: str, *, trigger: str = "plugin_load") -> None:
+        prev = self._plugin_sync_tasks.pop(plugin_id, None)
+        if prev is not None and not prev.done():
+            prev.cancel()
+        task = asyncio.create_task(self._run_plugin_model_sync(plugin_id, trigger=trigger))
+        self._plugin_sync_tasks[plugin_id] = task
+
     async def _on_plugin_lifecycle_change(self, plugin_id: str, event: str) -> None:
         if event == "unloaded":
+            prev = self._plugin_sync_tasks.pop(plugin_id, None)
+            if prev is not None and not prev.done():
+                prev.cancel()
             self._model_cache.pop(plugin_id, None)
             self._model_sync_state.get("per_plugin", {}).pop(plugin_id, None)
             self._model_sync_state["total_models"] = sum(
@@ -194,15 +272,20 @@ class KanadrouteKernel:
             return
         if event == "loaded":
             self._model_cache.pop(plugin_id, None)
-            await self.sync_plugin_models(plugin_id=plugin_id, force=True, trigger="plugin_load")
+            self._schedule_plugin_model_sync(plugin_id, trigger="plugin_load")
 
     async def stop(self) -> None:
+        pending: list[asyncio.Task[Any]] = []
         if self._startup_sync_task is not None and not self._startup_sync_task.done():
             self._startup_sync_task.cancel()
-            try:
-                await self._startup_sync_task
-            except asyncio.CancelledError:
-                pass
+            pending.append(self._startup_sync_task)
+        for task in list(self._plugin_sync_tasks.values()):
+            if not task.done():
+                task.cancel()
+                pending.append(task)
+        self._plugin_sync_tasks.clear()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
         await self.tasks.shutdown()
         await self.scheduler.stop()
         await self.plugin_manager.shutdown_all()
@@ -241,14 +324,24 @@ class KanadrouteKernel:
             self._model_cache[plugin_id] = []
             return []
 
-        regions = rt.manifest.regions or ["default"]
-        for region in regions:
-            reg_acc = next((a for a in accounts if a.region == region), None) or accounts[0]
+        selected = _select_region_accounts(rt.manifest.regions, accounts)
+        if not selected:
+            self._model_cache[plugin_id] = []
+            return []
+
+        async def _fetch_one(region: str, reg_acc: AccountContext) -> tuple[str, list[ModelDescriptor]]:
             try:
-                models = await rt.instance.fetch_models(reg_acc, region=region, force=force)
+                models = await asyncio.wait_for(
+                    rt.instance.fetch_models(reg_acc, region=region, force=force),
+                    timeout=_MODEL_FETCH_TIMEOUT,
+                )
+                return region, models
             except Exception as exc:
                 logger.warning("fetch_models failed for %s/%s: %s", plugin_id, region, exc)
-                models = []
+                return region, []
+
+        results = await asyncio.gather(*(_fetch_one(region, reg_acc) for region, reg_acc in selected))
+        for region, models in results:
             for m in models:
                 key = (m.region or region, m.id)
                 if key not in seen:
@@ -304,64 +397,135 @@ class KanadrouteKernel:
         force: bool = True,
         trigger: str = "manual",
     ) -> dict[str, Any]:
-        async with self._model_sync_lock:
-            prune_stale = bool(await self.get_system_setting("model_sync_prune_stale", True))
-            if plugin_id is not None:
-                rt = self.registry.get(plugin_id)
-                targets = [rt] if (rt is not None and rt.status == "active") else []
-            else:
-                targets = list(self.registry.active())
+        prune_stale = bool(await self.get_system_setting("model_sync_prune_stale", True))
+        if plugin_id is not None:
+            rt = self.registry.get(plugin_id)
+            targets = [rt] if (rt is not None and rt.status == "active") else []
+        else:
+            targets = list(self.registry.active())
 
+        # Step A: gather eligible accounts and fetch models concurrently OUTSIDE DB session and lock
+        sem = asyncio.Semaphore(_MODEL_FETCH_CONCURRENCY)
+        fetch_results: dict[str, dict[str, Any]] = {}
+        fetch_tasks: list[asyncio.Task[tuple[str, str, list[ModelDescriptor] | None, str | None]]] = []
+        target_map = {rt.manifest.id: rt for rt in targets}
+        region_pairs_by_plugin: dict[str, list[tuple[str, AccountContext]]] = {}
+
+        for rt in targets:
+            pid = rt.manifest.id
+            accounts = [
+                a
+                for a in await self.pool.list_account_contexts(pid, enabled_only=True)
+                if not a.reauth_required
+            ]
+            selected = _select_region_accounts(rt.manifest.regions, accounts)
+            if not selected:
+                fetch_results[pid] = {
+                    "fetch_ok": True,
+                    "status": "no_account",
+                    "err_msg": None,
+                    "collected": [],
+                }
+                continue
+            region_pairs_by_plugin[pid] = selected
+
+        async def _bounded_fetch(
+            pid: str, runtime: Any, region: str, reg_acc: AccountContext
+        ) -> tuple[str, str, list[ModelDescriptor] | None, str | None]:
+            async with sem:
+                try:
+                    models = await asyncio.wait_for(
+                        runtime.instance.fetch_models(reg_acc, region=region, force=force),
+                        timeout=_MODEL_FETCH_TIMEOUT,
+                    )
+                    return pid, region, models, None
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.warning("fetch_models failed for %s/%s: %s", pid, region, exc)
+                    return pid, region, None, str(exc)
+
+        for pid, selected in region_pairs_by_plugin.items():
+            rt = target_map[pid]
+            for region, reg_acc in selected:
+                fetch_tasks.append(asyncio.create_task(_bounded_fetch(pid, rt, region, reg_acc)))
+
+        if fetch_tasks:
+            try:
+                raw_results = await asyncio.gather(*fetch_tasks)
+            except BaseException:
+                for t in fetch_tasks:
+                    if not t.done():
+                        t.cancel()
+                await asyncio.gather(*fetch_tasks, return_exceptions=True)
+                raise
+
+            per_pid_seen: dict[str, set[tuple[str, str]]] = {}
+            per_pid_collected: dict[str, list[ModelDescriptor]] = {}
+            per_pid_any_ok: dict[str, bool] = {}
+            per_pid_last_err: dict[str, str | None] = {}
+            for pid, region, models, err in raw_results:
+                if models is not None:
+                    per_pid_any_ok[pid] = True
+                    seen = per_pid_seen.setdefault(pid, set())
+                    collected = per_pid_collected.setdefault(pid, [])
+                    for m in models:
+                        key = (m.region or region, m.id)
+                        if key not in seen:
+                            seen.add(key)
+                            collected.append(m)
+                else:
+                    per_pid_last_err[pid] = err
+
+            for pid in region_pairs_by_plugin:
+                any_ok = per_pid_any_ok.get(pid, False)
+                last_err = per_pid_last_err.get(pid)
+                if not any_ok and last_err is not None:
+                    fetch_results[pid] = {
+                        "fetch_ok": False,
+                        "status": "error",
+                        "err_msg": last_err,
+                        "collected": [],
+                    }
+                else:
+                    fetch_results[pid] = {
+                        "fetch_ok": True,
+                        "status": "ok",
+                        "err_msg": None,
+                        "collected": per_pid_collected.get(pid, []),
+                    }
+
+        # Step B: apply cache, routes, and logs inside ONE short DB transaction under lock
+        async with self._model_sync_lock:
             total_added = 0
             total_removed = 0
             now_iso = datetime.now(timezone.utc).isoformat()
             per_plugin_state = dict(self._model_sync_state.get("per_plugin", {}))
+            target_pids = [rt.manifest.id for rt in targets]
 
             async with self.db.session() as session:
-                all_routes = (await session.execute(select(ModelRoute))).scalars().all()
                 routes_by_plugin: dict[str, list[ModelRoute]] = {}
-                for r in all_routes:
-                    routes_by_plugin.setdefault(r.plugin_id, []).append(r)
+                if target_pids:
+                    all_routes = (
+                        await session.execute(
+                            select(ModelRoute).where(ModelRoute.plugin_id.in_(target_pids))
+                        )
+                    ).scalars().all()
+                    for r in all_routes:
+                        routes_by_plugin.setdefault(r.plugin_id, []).append(r)
 
+                log_rows: list[PluginLog] = []
                 for rt in targets:
                     pid = rt.manifest.id
-                    accounts = [
-                        a
-                        for a in await self.pool.list_account_contexts(pid, enabled_only=True)
-                        if not a.reauth_required
-                    ]
-                    fetch_ok = True
-                    status = "ok"
-                    err_msg: str | None = None
-                    collected: list[ModelDescriptor] = []
-
-                    if not accounts:
-                        status = "no_account"
-                        collected = []
-                    else:
-                        regions = rt.manifest.regions or ["default"]
-                        seen: set[tuple[str, str]] = set()
-                        any_ok = False
-                        last_err: str | None = None
-                        for region in regions:
-                            reg_acc = next((a for a in accounts if a.region == region), None) or accounts[0]
-                            try:
-                                models = await rt.instance.fetch_models(
-                                    reg_acc, region=region, force=force
-                                )
-                                any_ok = True
-                                for m in models:
-                                    key = (m.region or region, m.id)
-                                    if key not in seen:
-                                        seen.add(key)
-                                        collected.append(m)
-                            except Exception as exc:
-                                last_err = str(exc)
-                                logger.warning("fetch_models failed for %s/%s: %s", pid, region, exc)
-                        if not any_ok and last_err is not None:
-                            fetch_ok = False
-                            status = "error"
-                            err_msg = last_err
+                    # Re-check runtime is still active to avoid stale writes after unload
+                    live_rt = self.registry.get(pid)
+                    if live_rt is None or live_rt.status != "active" or live_rt is not rt:
+                        continue
+                    outcome = fetch_results[pid]
+                    fetch_ok = outcome["fetch_ok"]
+                    status = outcome["status"]
+                    err_msg = outcome["err_msg"]
+                    collected = outcome["collected"]
 
                     added = 0
                     removed = 0
@@ -419,19 +583,21 @@ class KanadrouteKernel:
                                 if status == "ok"
                                 else f"无可用账号，当前在线模型 0（清理 {removed}）"
                             )
-                            await self.plugin_logs.record(
-                                pid,
-                                "models.sync",
-                                msg,
-                                level="info",
-                                status="ok",
-                                detail={
-                                    "trigger": trigger,
-                                    "status": status,
-                                    "count": len(collected),
-                                    "added": added,
-                                    "removed": removed,
-                                },
+                            log_rows.append(
+                                self.plugin_logs.build_record(
+                                    pid,
+                                    "models.sync",
+                                    msg,
+                                    level="info",
+                                    status="ok",
+                                    detail={
+                                        "trigger": trigger,
+                                        "status": status,
+                                        "count": len(collected),
+                                        "added": added,
+                                        "removed": removed,
+                                    },
+                                )
                             )
                     else:
                         prev_count = len(self._model_cache.get(pid, []))
@@ -443,15 +609,19 @@ class KanadrouteKernel:
                             "error": err_msg,
                             "synced_at": now_iso,
                         }
-                        await self.plugin_logs.record(
-                            pid,
-                            "models.sync",
-                            f"模型热同步失败：{err_msg}",
-                            level="warning",
-                            status="error",
-                            detail={"trigger": trigger, "error": err_msg},
+                        log_rows.append(
+                            self.plugin_logs.build_record(
+                                pid,
+                                "models.sync",
+                                f"模型热同步失败：{err_msg}",
+                                level="warning",
+                                status="error",
+                                detail={"trigger": trigger, "error": err_msg},
+                            )
                         )
 
+                if log_rows:
+                    session.add_all(log_rows)
                 await session.commit()
 
             total_models = sum(len(v) for v in self._model_cache.values())

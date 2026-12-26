@@ -40,19 +40,27 @@ async def list_plugins(request: Request, _: User = Depends(require_admin)):
     items: list[dict[str, Any]] = []
     for rec in records:
         rt = kernel.registry.get(rec.id)
-        ui_schema = rt.instance.get_ui_schema().model_dump(mode="json") if rt else None
-        config_schema = rt.instance.get_config_model().model_json_schema() if rt else None
-        manifest_icon = None
-        if isinstance(rec.manifest_json, dict):
-            manifest_icon = rec.manifest_json.get("icon")
+        ui_schema = rt.get_ui_schema_json() if rt else None
+        config_schema = rt.get_config_schema_json() if rt else None
         if rt is not None:
-            manifest_icon = rt.manifest.icon
-        icon_fields = plugin_icon_fields(
-            plugin_id=rec.id,
-            version=rec.version,
-            install_path=rec.install_path,
-            icon_value=str(manifest_icon) if manifest_icon else None,
-        )
+            if rt.icon_fields_cache is None:
+                rt.icon_fields_cache = plugin_icon_fields(
+                    plugin_id=rec.id,
+                    version=rt.manifest.version,
+                    install_path=rt.install_dir,
+                    icon_value=rt.manifest.icon,
+                )
+            icon_fields = rt.icon_fields_cache
+        else:
+            manifest_icon = (
+                rec.manifest_json.get("icon") if isinstance(rec.manifest_json, dict) else None
+            )
+            icon_fields = plugin_icon_fields(
+                plugin_id=rec.id,
+                version=rec.version,
+                install_path=rec.install_path,
+                icon_value=str(manifest_icon) if manifest_icon else None,
+            )
         file_fields = kernel.plugin_manager.inspect_plugin_files(rec)
         items.append(
             {
@@ -91,13 +99,15 @@ async def get_plugin_navigation(request: Request, _: User = Depends(require_admi
     items: list[dict[str, Any]] = []
     for rt in kernel.registry.active():
         pid = rt.manifest.id
-        ui_schema = rt.instance.get_ui_schema()
-        icon_fields = plugin_icon_fields(
-            plugin_id=pid,
-            version=rt.manifest.version,
-            install_path=rt.install_dir,
-            icon_value=rt.manifest.icon,
-        )
+        ui_schema = rt.get_ui_schema()
+        if rt.icon_fields_cache is None:
+            rt.icon_fields_cache = plugin_icon_fields(
+                plugin_id=pid,
+                version=rt.manifest.version,
+                install_path=rt.install_dir,
+                icon_value=rt.manifest.icon,
+            )
+        icon_fields = rt.icon_fields_cache
         for page in ui_schema.builtin_pages:
             if not page.show_in_sidebar:
                 continue
@@ -210,7 +220,7 @@ async def get_plugin_builtin_page(
     if rt is None or rt.status != "active":
         raise HTTPException(status_code=404, detail=f"Plugin '{plugin_id}' not active")
 
-    ui_schema = rt.instance.get_ui_schema()
+    ui_schema = rt.get_ui_schema()
     page_spec = next((p for p in ui_schema.builtin_pages if p.id == page_id), None)
     if page_spec is None:
         raise HTTPException(status_code=404, detail=f"Builtin page '{page_id}' not found on plugin '{plugin_id}'")
@@ -266,12 +276,14 @@ async def get_plugin_builtin_page(
     cooling = sum(1 for it in dtos if it["cooldown_remaining"] > 0)
     disabled = sum(1 for it in dtos if not it["enabled"] or it["manual_disabled"])
 
-    icon_fields = plugin_icon_fields(
-        plugin_id=plugin_id,
-        version=rt.manifest.version,
-        install_path=rt.install_dir,
-        icon_value=rt.manifest.icon,
-    )
+    if rt.icon_fields_cache is None:
+        rt.icon_fields_cache = plugin_icon_fields(
+            plugin_id=plugin_id,
+            version=rt.manifest.version,
+            install_path=rt.install_dir,
+            icon_value=rt.manifest.icon,
+        )
+    icon_fields = rt.icon_fields_cache
     return {
         "plugin": {
             "id": rt.manifest.id,
@@ -280,7 +292,7 @@ async def get_plugin_builtin_page(
             "source": rt.source,
             "status": rt.status,
             "manifest": rt.manifest.model_dump(mode="json"),
-            "ui_schema": ui_schema.model_dump(mode="json"),
+            "ui_schema": rt.get_ui_schema_json(),
             "jobs": kernel.scheduler.list_jobs(plugin_id),
             **icon_fields,
         },
@@ -452,8 +464,8 @@ async def get_plugin_config(plugin_id: str, request: Request, _: User = Depends(
     return {
         "plugin_id": plugin_id,
         "config": rt.config.model_dump(mode="json"),
-        "schema": rt.instance.get_config_model().model_json_schema(),
-        "ui_schema": rt.instance.get_ui_schema().model_dump(mode="json"),
+        "schema": rt.get_config_schema_json(),
+        "ui_schema": rt.get_ui_schema_json(),
     }
 
 

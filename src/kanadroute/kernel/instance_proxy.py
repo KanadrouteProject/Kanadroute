@@ -15,6 +15,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from ..db.models import RemoteInstance, utcnow
 from ..security.instance_keys import extract_instance_api_key, selected_remote_instance_id
 from ..security.rbac import get_current_user
+from .http_factory import get_shared_ssl_context
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +75,11 @@ def _response_headers(upstream: httpx.Response) -> dict[str, str]:
 async def probe_remote_instance(base_url: str, api_key: str) -> dict[str, Any]:
     url = _join_remote_url(base_url, "/api/instance/info", "")
     try:
-        async with httpx.AsyncClient(timeout=_TIMEOUT, follow_redirects=False) as client:
+        async with httpx.AsyncClient(
+            verify=get_shared_ssl_context(http2=False),
+            timeout=_TIMEOUT,
+            follow_redirects=False,
+        ) as client:
             resp = await client.get(url, headers={"Authorization": f"Bearer {api_key}"})
     except httpx.TimeoutException as exc:
         raise HTTPException(status_code=504, detail="远程实例连接超时") from exc
@@ -129,7 +134,11 @@ async def proxy_remote_request(request: Request) -> Response | None:
 
     try:
         if wants_stream:
-            client = httpx.AsyncClient(timeout=httpx.Timeout(None, connect=8.0), follow_redirects=False)
+            client = httpx.AsyncClient(
+                verify=get_shared_ssl_context(http2=False),
+                timeout=httpx.Timeout(None, connect=8.0),
+                follow_redirects=False,
+            )
             req = client.build_request(request.method, url, headers=headers, content=body or None)
             upstream = await client.send(req, stream=True)
 
@@ -149,7 +158,11 @@ async def proxy_remote_request(request: Request) -> Response | None:
                 media_type=upstream.headers.get("content-type"),
             )
 
-        async with httpx.AsyncClient(timeout=_TIMEOUT, follow_redirects=False) as client:
+        async with httpx.AsyncClient(
+            verify=get_shared_ssl_context(http2=False),
+            timeout=_TIMEOUT,
+            follow_redirects=False,
+        ) as client:
             upstream = await client.request(
                 request.method,
                 url,
