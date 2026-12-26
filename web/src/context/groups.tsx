@@ -1,6 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
 import { useAuth } from '@/context/auth'
-import { useInstances } from '@/context/instances'
 import { apiFetch } from '@/lib/api'
 import type { GroupDTO } from '@/types'
 
@@ -14,7 +13,6 @@ const GroupsContext = createContext<GroupsContextValue | null>(null)
 
 export function GroupsProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth()
-  const { activeId } = useInstances()
   const isAdmin = user?.role === 'admin' || user?.role === 'root'
   const [groups, setGroups] = useState<GroupDTO[]>([])
   const [loading, setLoading] = useState(false)
@@ -42,7 +40,7 @@ export function GroupsProvider({ children }: { children: ReactNode }) {
       return
     }
     void refreshGroups()
-  }, [isAdmin, refreshGroups, activeId])
+  }, [isAdmin, refreshGroups])
 
   return (
     <GroupsContext.Provider value={{ groups, loading, refreshGroups }}>

@@ -1,6 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
 import { useAuth } from '@/context/auth'
-import { useInstances } from '@/context/instances'
 import { apiFetch } from '@/lib/api'
 import type { PluginNavItemDTO } from '@/types'
 
@@ -14,7 +13,6 @@ const PluginNavContext = createContext<PluginNavContextValue | null>(null)
 
 export function PluginNavProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth()
-  const { activeId } = useInstances()
   const isAdmin = user?.role === 'admin' || user?.role === 'root'
   const [items, setItems] = useState<PluginNavItemDTO[]>([])
   const [loading, setLoading] = useState(false)
@@ -42,7 +40,7 @@ export function PluginNavProvider({ children }: { children: ReactNode }) {
       return
     }
     void refreshPluginNav()
-  }, [isAdmin, refreshPluginNav, activeId])
+  }, [isAdmin, refreshPluginNav])
 
   return (
     <PluginNavContext.Provider value={{ items, loading, refreshPluginNav }}>

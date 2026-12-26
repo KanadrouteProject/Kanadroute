@@ -134,7 +134,7 @@ if ($hits) { $hits | ForEach-Object { "$($_.Path):$($_.LineNumber): $($_.Line.Tr
   - 密码输入框提供显示/隐藏切换按钮，注册与初始化场景附带实时强度 `Progress` 指示器。
 
 ### 3.4 控制台布局、常驻滚动槽位与平滑动效
-- **用户栏位置与展开方向**：登录后用户菜单常驻左侧 `SidebarFooter`（[SidebarUserMenu.tsx](web/src/components/layout/SidebarUserMenu.tsx)），展开态显示头像、用户名、角色 `Badge` 与余额，折叠态居中保留头像并支持悬浮提示；左侧侧边栏展开态（及移动端）下用户菜单**向上展开**（`side="top"`、`align="start"`），仅在桌面折叠为图标轨时向右展开（`side="right"`、`align="end"`）。`TopBar`（[TopBar.tsx](web/src/components/layout/TopBar.tsx)）保留折叠按钮、面包屑、`快速跳转 ⌘K`、在线插件状态脉冲徽标、右侧实例切换与主题切换。实例切换只改变当前管理目标，浏览器始终停留在本机源，由本机后端使用已保存的实例 API 密钥代理远程账号池与分组请求。
+- **用户栏位置与展开方向**：登录后用户菜单常驻左侧 `SidebarFooter`（[SidebarUserMenu.tsx](web/src/components/layout/SidebarUserMenu.tsx)），展开态显示头像、用户名、角色 `Badge` 与余额，折叠态居中保留头像并支持悬浮提示；左侧侧边栏展开态（及移动端）下用户菜单**向上展开**（`side="top"`、`align="start"`），仅在桌面折叠为图标轨时向右展开（`side="right"`、`align="end"`）。`TopBar`（[TopBar.tsx](web/src/components/layout/TopBar.tsx)）仅保留折叠按钮、面包屑、`快速跳转 ⌘K`、在线插件状态脉冲徽标与主题切换。
 - **侧边栏分组列表与用户/分组配置**：管理员侧边栏独立展示「分组列表」`SidebarGroup`（支持 `+` 按钮直接新建分组并跳转 `/admin/groups/:groupId`），点击任意分组即可进入专属的模型分配页面，按白名单开关添加/移除热载入模型并实时刷新侧边栏计数徽标；`allowed_models: null` 表示放行全部模型，`[]` 表示白名单模式且暂不允许任何模型。`/admin/users` 专注「用户管理」与兑换码，支持对**新建及已有用户**进行详细配置（邮箱、角色、启停状态、所属分组、余额增减/直接设定与流水备注、重置密码、删除确认）。
 - **API 令牌全生命周期与分组绑定**：`GET /api/tokens/options` 按角色返回可选分组（管理员可选全部分组与归属用户，普通用户仅可继承或选择自身所属分组以防越权）、热载入模型与可选用户；`PATCH /api/tokens/{id}` 基于 `model_fields_set` 支持显式清空额度/RPM/有效期/模型白名单及切回「跟随所属用户分组」，并支持 `POST /api/tokens/{id}/rotate` 密钥轮换与审计记录。
 - **认证页舞台**：登录（[Login.tsx](web/src/pages/Login.tsx)）与首次初始化（[SetupRoot.tsx](web/src/pages/SetupRoot.tsx)）统一复用 [AuthStage.tsx](web/src/components/layout/AuthStage.tsx) + [WallpaperBackdrop.tsx](web/src/components/layout/WallpaperBackdrop.tsx)：

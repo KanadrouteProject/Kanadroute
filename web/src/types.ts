@@ -487,34 +487,3 @@ export interface TaskDTO {
   results: Array<{ account_id: string; alias: string; ok: boolean; message: string }>
   error: string | null
 }
-
-export interface InstanceApiKeyDTO {
-  id: string
-  name: string
-  key_prefix: string
-  status: 'active' | 'revoked' | 'expired' | string
-  expires_at: string | null
-  last_used_at: string | null
-  revoked_at: string | null
-  created_at: string | null
-}
-
-export interface RemoteInstanceDTO {
-  id: string
-  name: string
-  base_url: string
-  api_key_prefix: string
-  status: 'unknown' | 'online' | 'offline' | 'auth_failed' | string
-  last_checked_at: string | null
-  last_error: string | null
-  remote_name: string | null
-  remote_version: string | null
-  created_at: string | null
-  updated_at: string | null
-}
-
-export interface LocalInstanceDTO {
-  id: 'local' | string
-  name: string
-  status: string
-}

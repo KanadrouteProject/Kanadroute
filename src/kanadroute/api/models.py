@@ -121,7 +121,7 @@ async def model_square(request: Request, refresh: bool = False, user: User = Dep
                 "pricing": pricing,
                 "group_multiplier": multiplier,
                 "description": m.get("description", ""),
-                "credit_multiplier": m.get("credit_multiplier") or m.get("price_factor"),
+                "credit_multiplier": m.get("credit_multiplier") if m.get("credit_multiplier") is not None else m.get("price_factor"),
                 "price_factor": m.get("price_factor"),
                 **_icon_fields(r.public_model_id),
             }
@@ -149,7 +149,7 @@ async def model_square(request: Request, refresh: bool = False, user: User = Dep
                 "pricing": {},
                 "group_multiplier": multiplier,
                 "description": m.get("description", ""),
-                "credit_multiplier": m.get("credit_multiplier") or m.get("price_factor"),
+                "credit_multiplier": m.get("credit_multiplier") if m.get("credit_multiplier") is not None else m.get("price_factor"),
                 "price_factor": m.get("price_factor"),
                 **_icon_fields(mid),
             }
