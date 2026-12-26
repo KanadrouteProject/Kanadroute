@@ -1,26 +1,38 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   DownloadIcon,
-  EyeIcon,
-  KeyRoundIcon,
   PlusIcon,
   RefreshCwIcon,
   StopCircleIcon,
-  Trash2Icon,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Progress } from '@/components/ui/progress'
-import { Checkbox } from '@/components/ui/checkbox'
 import { Combobox } from '@/components/ui/combobox'
 import { Input } from '@/components/ui/input'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import { Spinner } from '@/components/ui/spinner'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { Separator } from '@/components/ui/separator'
 import { Field, FieldLabel } from '@/components/ui/field'
+import {
+  AccountCard,
+  AccountCardGrid,
+  AccountSelectionBar,
+  buildDefaultAccountFields,
+} from '@/components/plugins/AccountCardGrid'
 import { PluginAuthWizard } from '@/components/plugins/PluginAuthWizard'
 import { PluginDetailSections } from '@/components/plugins/PluginDetailSections'
 import { UpstreamModelPicker, type UpstreamModelOption } from '@/components/plugins/UpstreamModelPicker'
@@ -56,6 +68,10 @@ export function AdminAccountsPage() {
   const [pickerAccount, setPickerAccount] = useState<AccountDTO | null>(null)
   const [pickerModels, setPickerModels] = useState<UpstreamModelOption[]>([])
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<AccountDTO | null>(null)
+  const [deleting, setDeleting] = useState(false)
+
+  const pluginMap = useMemo(() => new Map(plugins.map((p) => [p.id, p])), [plugins])
 
   const load = async () => {
     const q = new URLSearchParams()
@@ -67,6 +83,7 @@ export function AdminAccountsPage() {
     ])
     setPlugins(pRes.plugins)
     setData(aRes)
+    setSelectedIds((prev) => prev.filter((id) => aRes.accounts.some((a) => a.id === id)))
     void refreshPluginNav()
     try {
       const orphanRes = await apiFetch<{ total: number }>('/api/accounts/aliases/orphans')
@@ -161,14 +178,19 @@ export function AdminAccountsPage() {
     }
   }
 
-  const remove = async (acc: AccountDTO) => {
+  const confirmDelete = async () => {
+    if (!deleteTarget) return
+    setDeleting(true)
     try {
-      await apiFetch(`/api/accounts/${acc.id}`, { method: 'DELETE' })
+      await apiFetch(`/api/accounts/${deleteTarget.id}`, { method: 'DELETE' })
       toast.success('已删除账号')
-      setDetailAccount(null)
+      if (detailAccount?.id === deleteTarget.id) setDetailAccount(null)
+      setDeleteTarget(null)
       await load()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '删除失败')
+    } finally {
+      setDeleting(false)
     }
   }
 
@@ -279,109 +301,56 @@ export function AdminAccountsPage() {
         )}
       </div>
 
-      <Card>
-        <CardContent className="pt-6">
-          {data.accounts.length === 0 ? (
+      {data.accounts.length === 0 ? (
+        <Card>
+          <CardContent className="py-12">
             <Empty>
               <EmptyHeader>
                 <EmptyTitle>暂无上游账号</EmptyTitle>
                 <EmptyDescription>点击右上角「添加账号」，按插件向导完成 OAuth 授权或凭证导入。</EmptyDescription>
               </EmptyHeader>
             </Empty>
-          ) : (
-            <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="w-10">
-                      <Checkbox
-                        checked={selectedIds.length === data.accounts.length && data.accounts.length > 0}
-                        onCheckedChange={(chk) =>
-                          setSelectedIds(chk ? data.accounts.map((a) => a.id) : [])
-                        }
-                      />
-                    </TableHead>
-                    <TableHead>插件 / 账号</TableHead>
-                    <TableHead>区域 / 类型</TableHead>
-                    <TableHead>状态</TableHead>
-                    <TableHead className="text-right">额度 / 并发</TableHead>
-                    <TableHead>签到</TableHead>
-                    <TableHead className="text-right">操作</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {data.accounts.map((a) => (
-                    <TableRow key={a.id}>
-                      <TableCell>
-                        <Checkbox
-                          checked={selectedIds.includes(a.id)}
-                          onCheckedChange={(chk) =>
-                            setSelectedIds((prev) =>
-                              chk ? [...prev, a.id] : prev.filter((x) => x !== a.id),
-                            )
-                          }
-                        />
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex flex-col">
-                          <span className="font-medium">{a.alias || a.external_uid || a.id.slice(0, 8)}</span>
-                          <span className="font-mono text-xs text-muted-foreground">{a.plugin_id}</span>
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex items-center gap-1.5">
-                          <Badge variant="outline">{a.region}</Badge>
-                          <Badge variant="secondary">{a.kind}</Badge>
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        {a.reauth_required ? (
-                          <Badge variant="destructive">需重登</Badge>
-                        ) : a.manual_disabled || !a.enabled ? (
-                          <Badge variant="outline">已禁用</Badge>
-                        ) : a.cooldown_remaining > 0 ? (
-                          <Badge variant="outline" className="tabular-nums">冷却 {a.cooldown_remaining}s</Badge>
-                        ) : (
-                          <Badge variant="secondary">健康</Badge>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-right text-xs tabular-nums">
-                        <div>{a.credits_remaining != null ? a.credits_remaining.toLocaleString() : '—'}</div>
-                        <div className="text-muted-foreground">
-                          并发 {a.active_requests}/{a.concurrency_limit || '∞'}
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-xs text-muted-foreground">
-                        {a.last_checkin || '—'}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <div className="flex items-center justify-end gap-1">
-                          <Button variant="ghost" size="icon-sm" onClick={() => void openDetail(a)} aria-label="详情">
-                            <EyeIcon />
-                          </Button>
-                          {a.reauth_required && (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => { setReauthTarget(a); setWizardOpen(true) }}
-                            >
-                              <KeyRoundIcon data-icon="inline-start" />
-                              重登
-                            </Button>
-                          )}
-                          <Button variant="ghost" size="icon-sm" onClick={() => void remove(a)} aria-label="删除">
-                            <Trash2Icon />
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="flex flex-col gap-3">
+          <AccountSelectionBar
+            idPrefix="accounts-pool"
+            total={data.accounts.length}
+            selectedCount={selectedIds.length}
+            allSelected={selectedIds.length === data.accounts.length && data.accounts.length > 0}
+            onToggleAll={(chk) => setSelectedIds(chk ? data.accounts.map((a) => a.id) : [])}
+            onClearSelection={() => setSelectedIds([])}
+          />
+          <AccountCardGrid>
+            {data.accounts.map((a) => {
+              const p = pluginMap.get(a.plugin_id)
+              return (
+                <AccountCard
+                  key={a.id}
+                  account={a}
+                  selected={selectedIds.includes(a.id)}
+                  onSelectedChange={(chk) =>
+                    setSelectedIds((prev) => (chk ? [...prev, a.id] : prev.filter((x) => x !== a.id)))
+                  }
+                  fields={buildDefaultAccountFields(a)}
+                  plugin={{
+                    name: p?.name || a.plugin_id,
+                    icon: p?.icon || (typeof p?.manifest?.icon === 'string' ? p.manifest.icon : null),
+                    iconUrl: p?.icon_url,
+                  }}
+                  onOpenDetail={() => void openDetail(a)}
+                  onReauth={() => {
+                    setReauthTarget(a)
+                    setWizardOpen(true)
+                  }}
+                  onDelete={() => setDeleteTarget(a)}
+                />
+              )
+            })}
+          </AccountCardGrid>
+        </div>
+      )}
 
       <PluginAuthWizard
         open={wizardOpen}
@@ -478,6 +447,30 @@ export function AdminAccountsPage() {
           )}
         </SheetContent>
       </Sheet>
+
+      <AlertDialog open={!!deleteTarget} onOpenChange={(o) => !o && setDeleteTarget(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              确认删除账号「{deleteTarget?.alias || deleteTarget?.external_uid || deleteTarget?.id.slice(0, 8)}」？
+            </AlertDialogTitle>
+            <AlertDialogDescription>删除后该账号凭证与状态将永久移除，不可恢复。</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={deleting}
+              onClick={(e) => {
+                e.preventDefault()
+                void confirmDelete()
+              }}
+            >
+              {deleting && <Spinner data-icon="inline-start" />}
+              确认删除
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <TaskProgressCard taskId={activeTaskId} onClose={() => setActiveTaskId(null)} />
 

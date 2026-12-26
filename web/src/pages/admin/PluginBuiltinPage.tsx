@@ -2,15 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import {
   DownloadIcon,
-  EyeIcon,
-  KeyRoundIcon,
   PlusIcon,
   RefreshCwIcon,
   ScrollTextIcon,
   SearchIcon,
   Settings2Icon,
   StopCircleIcon,
-  Trash2Icon,
   UsersIcon,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -34,7 +31,6 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
-import { Checkbox } from '@/components/ui/checkbox'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { Input } from '@/components/ui/input'
 import { Field, FieldLabel } from '@/components/ui/field'
@@ -53,6 +49,12 @@ import { Spinner } from '@/components/ui/spinner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { TaskProgressCard } from '@/components/layout/TaskProgressCard'
+import {
+  AccountCard,
+  AccountCardGrid,
+  AccountSelectionBar,
+  buildColumnAccountFields,
+} from '@/components/plugins/AccountCardGrid'
 import { PluginAuthWizard } from '@/components/plugins/PluginAuthWizard'
 import { PluginDetailSections } from '@/components/plugins/PluginDetailSections'
 import { SchemaFormRenderer } from '@/components/plugins/SchemaFormRenderer'
@@ -65,53 +67,11 @@ import { useTransitionNavigate } from '@/lib/view-transition'
 import type {
   AccountActionSpec,
   AccountDTO,
-  BuiltinColumnSpec,
   DetailSection,
   PluginBuiltinPageResponse,
   PluginLogDTO,
   SettingsSectionSpec,
 } from '@/types'
-
-function readDotPath(obj: Record<string, unknown>, path: string): unknown {
-  const parts = path.split('.')
-  let cur: unknown = obj
-  for (const part of parts) {
-    if (cur && typeof cur === 'object' && part in (cur as Record<string, unknown>)) {
-      cur = (cur as Record<string, unknown>)[part]
-    } else {
-      return undefined
-    }
-  }
-  return cur
-}
-
-function renderCellValue(acc: AccountDTO, col: BuiltinColumnSpec) {
-  const raw = readDotPath(acc as unknown as Record<string, unknown>, col.key)
-  if (raw === null || raw === undefined || raw === '') {
-    return <span className="text-muted-foreground">{col.empty_text || '—'}</span>
-  }
-  if (col.format === 'badge') {
-    return <Badge variant="outline">{String(raw)}</Badge>
-  }
-  if (col.format === 'mono') {
-    return <span className="font-mono text-xs tabular-nums">{String(raw)}</span>
-  }
-  if (col.format === 'number') {
-    const n = Number(raw)
-    return (
-      <span className="font-mono text-xs tabular-nums">
-        {Number.isNaN(n) ? String(raw) : n.toLocaleString('en-US')}
-      </span>
-    )
-  }
-  if (col.format === 'datetime') {
-    return <span className="text-xs text-muted-foreground tabular-nums">{formatDateTime(String(raw))}</span>
-  }
-  if (col.format === 'boolean') {
-    return <Badge variant={raw ? 'secondary' : 'outline'}>{raw ? '是' : '否'}</Badge>
-  }
-  return <span className="text-xs">{String(raw)}</span>
-}
 
 export function PluginBuiltinPage() {
   const { pluginId = '', pageId = 'accounts' } = useParams<{ pluginId: string; pageId: string }>()
@@ -171,6 +131,7 @@ export function PluginBuiltinPage() {
           `/api/plugins/${pluginId}/pages/${pageId}${qs ? `?${qs}` : ''}`,
         )
         setData(res)
+        setSelectedIds((prev) => prev.filter((id) => res.accounts.some((a) => a.id === id)))
       } catch (err) {
         toast.error(err instanceof Error ? err.message : '加载插件页面失败')
         setData(null)
@@ -528,201 +489,112 @@ export function PluginBuiltinPage() {
       {/* Custom Plugin Sections */}
       <PluginDetailSections sections={payload.sections} />
 
-      {/* Accounts Workspace Table */}
+      {/* Accounts Workspace Card Grid */}
       {page.kind === 'accounts' && (
-        <Card>
-          <CardHeader className="flex flex-col gap-3">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2">
-                {page.show_region_filter && regions.length > 1 && (
-                  <ToggleGroup
-                    type="single"
-                    size="sm"
-                    variant="outline"
-                    value={regionFilter}
-                    onValueChange={(v) => {
-                      if (v) {
-                        setRegionFilter(v)
-                        setSelectedIds([])
-                      }
-                    }}
-                  >
-                    <ToggleGroupItem value="all">全部区域</ToggleGroupItem>
-                    {regions.map((r) => (
-                      <ToggleGroupItem key={r} value={r}>
-                        {r.toUpperCase()}
-                      </ToggleGroupItem>
-                    ))}
-                  </ToggleGroup>
-                )}
-                <InputGroup className="w-64">
-                  <InputGroupAddon>
-                    <SearchIcon />
-                  </InputGroupAddon>
-                  <InputGroupInput
-                    placeholder="搜索备注 / UID / 邮箱 / 设备 ID..."
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && void load()}
-                  />
-                </InputGroup>
-              </div>
-
-              {toolbarActionSpecs.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2">
-                  {toolbarActionSpecs.map((act) => (
-                    <Button
-                      key={act.id}
-                      size="sm"
-                      variant={act.variant}
-                      onClick={() => void runBatchAction(act.id)}
-                    >
-                      批量{act.label}
-                      {selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}
-                    </Button>
+        <div className="flex flex-col gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              {page.show_region_filter && regions.length > 1 && (
+                <ToggleGroup
+                  type="single"
+                  size="sm"
+                  variant="outline"
+                  value={regionFilter}
+                  onValueChange={(v) => {
+                    if (v) {
+                      setRegionFilter(v)
+                      setSelectedIds([])
+                    }
+                  }}
+                >
+                  <ToggleGroupItem value="all">全部区域</ToggleGroupItem>
+                  {regions.map((r) => (
+                    <ToggleGroupItem key={r} value={r}>
+                      {r.toUpperCase()}
+                    </ToggleGroupItem>
                   ))}
-                </div>
+                </ToggleGroup>
               )}
+              <InputGroup className="w-64">
+                <InputGroupAddon>
+                  <SearchIcon />
+                </InputGroupAddon>
+                <InputGroupInput
+                  placeholder="搜索备注 / UID / 邮箱 / 设备 ID..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && void load()}
+                />
+              </InputGroup>
             </div>
-          </CardHeader>
-          <CardContent>
-            {accounts.length === 0 ? (
-              <Empty>
-                <EmptyHeader>
-                  <EmptyTitle>当前暂无 {plugin.name} 账号</EmptyTitle>
-                  <EmptyDescription>
-                    点击右上角「添加账号」，按 {plugin.name} 专属向导完成授权或凭证导入。
-                  </EmptyDescription>
-                </EmptyHeader>
-              </Empty>
-            ) : (
-              <div className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead className="w-10">
-                        <Checkbox
-                          checked={selectedIds.length === accounts.length && accounts.length > 0}
-                          onCheckedChange={(chk) =>
-                            setSelectedIds(chk ? accounts.map((a) => a.id) : [])
-                          }
-                        />
-                      </TableHead>
-                      <TableHead>账号</TableHead>
-                      {columns.map((col) => (
-                        <TableHead
-                          key={col.key}
-                          className={col.align === 'right' ? 'text-right' : undefined}
-                        >
-                          {col.label}
-                        </TableHead>
-                      ))}
-                      <TableHead>状态</TableHead>
-                      <TableHead className="text-right">操作</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {accounts.map((acc) => (
-                      <TableRow key={acc.id}>
-                        <TableCell>
-                          <Checkbox
-                            checked={selectedIds.includes(acc.id)}
-                            onCheckedChange={(chk) =>
-                              setSelectedIds((prev) =>
-                                chk ? [...prev, acc.id] : prev.filter((x) => x !== acc.id),
-                              )
-                            }
-                          />
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex flex-col gap-0.5">
-                            <span className="font-medium">
-                              {acc.alias || acc.external_uid || acc.id.slice(0, 8)}
-                            </span>
-                            <span className="font-mono text-[11px] text-muted-foreground">
-                              {acc.id.slice(0, 10)}
-                            </span>
-                          </div>
-                        </TableCell>
-                        {columns.map((col) => (
-                          <TableCell
-                            key={col.key}
-                            className={col.align === 'right' ? 'text-right' : undefined}
-                          >
-                            {renderCellValue(acc, col)}
-                          </TableCell>
-                        ))}
-                        <TableCell>
-                          {acc.reauth_required ? (
-                            <Badge variant="destructive">需重登</Badge>
-                          ) : acc.manual_disabled || !acc.enabled ? (
-                            <Badge variant="outline">已禁用</Badge>
-                          ) : acc.cooldown_remaining > 0 ? (
-                            <Badge variant="outline" className="tabular-nums">
-                              冷却 {acc.cooldown_remaining}s
-                            </Badge>
-                          ) : (
-                            <Badge variant="secondary">健康</Badge>
-                          )}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <div className="flex flex-wrap items-center justify-end gap-1">
-                            {inlineActionSpecs
-                              .filter((act) => !act.region_filter || act.region_filter === acc.region)
-                              .map((act) => {
-                                const busy = busyActionKey === `${acc.id}:${act.id}`
-                                return (
-                                  <Button
-                                    key={act.id}
-                                    variant={act.variant}
-                                    size="sm"
-                                    disabled={busy}
-                                    onClick={() => triggerAction(acc, act)}
-                                  >
-                                    {busy && <Spinner data-icon="inline-start" />}
-                                    {act.label}
-                                  </Button>
-                                )
-                              })}
-                            <Button
-                              variant="ghost"
-                              size="icon-sm"
-                              onClick={() => void openDetail(acc)}
-                              aria-label="详情"
-                            >
-                              <EyeIcon />
-                            </Button>
-                            {acc.reauth_required && (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() => {
-                                  setReauthTarget(acc)
-                                  setWizardOpen(true)
-                                }}
-                              >
-                                <KeyRoundIcon data-icon="inline-start" />
-                                重登
-                              </Button>
-                            )}
-                            <Button
-                              variant="ghost"
-                              size="icon-sm"
-                              onClick={() => setDeleteTarget(acc)}
-                              aria-label="删除"
-                            >
-                              <Trash2Icon />
-                            </Button>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+
+            {toolbarActionSpecs.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                {toolbarActionSpecs.map((act) => (
+                  <Button
+                    key={act.id}
+                    size="sm"
+                    variant={act.variant}
+                    onClick={() => void runBatchAction(act.id)}
+                  >
+                    批量{act.label}
+                    {selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}
+                  </Button>
+                ))}
               </div>
             )}
-          </CardContent>
-        </Card>
+          </div>
+
+          {accounts.length === 0 ? (
+            <Card>
+              <CardContent className="py-12">
+                <Empty>
+                  <EmptyHeader>
+                    <EmptyTitle>当前暂无 {plugin.name} 账号</EmptyTitle>
+                    <EmptyDescription>
+                      点击右上角「添加账号」，按 {plugin.name} 专属向导完成授权或凭证导入。
+                    </EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
+              </CardContent>
+            </Card>
+          ) : (
+            <div className="flex flex-col gap-3">
+              <AccountSelectionBar
+                idPrefix={`plugin-${plugin.id}`}
+                total={accounts.length}
+                selectedCount={selectedIds.length}
+                allSelected={selectedIds.length === accounts.length && accounts.length > 0}
+                onToggleAll={(chk) => setSelectedIds(chk ? accounts.map((a) => a.id) : [])}
+                onClearSelection={() => setSelectedIds([])}
+              />
+              <AccountCardGrid>
+                {accounts.map((acc) => (
+                  <AccountCard
+                    key={acc.id}
+                    account={acc}
+                    selected={selectedIds.includes(acc.id)}
+                    onSelectedChange={(chk) =>
+                      setSelectedIds((prev) =>
+                        chk ? [...prev, acc.id] : prev.filter((x) => x !== acc.id),
+                      )
+                    }
+                    fields={buildColumnAccountFields(acc, columns)}
+                    inlineActions={inlineActionSpecs}
+                    busyActionKey={busyActionKey}
+                    onRunAction={(act) => triggerAction(acc, act)}
+                    onOpenDetail={() => void openDetail(acc)}
+                    onReauth={() => {
+                      setReauthTarget(acc)
+                      setWizardOpen(true)
+                    }}
+                    onDelete={() => setDeleteTarget(acc)}
+                  />
+                ))}
+              </AccountCardGrid>
+            </div>
+          )}
+        </div>
       )}
 
       {/* Scheduled Jobs Card */}
