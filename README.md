@@ -12,26 +12,20 @@
   - 单账号直连 (`/v1/a/{plugin_id}/{account_id}/*`)
 - **插件可自带展示图标**：支持 png / svg / webp / jpg / gif / ico 等常见图片格式；插件工作区侧边栏默认显示该插件图标。
 - **独立插件模板仓库**：[kanadroute-plugin-template](https://github.com/KanadrouteProject/kanadroute-plugin-template)。文档见 [docs/](docs/README.md)。
-- **内置五大官方插件（Git submodule 链接独立示例仓库）**：
-  - `codearts`（华为云码道 `SDK-HMAC-SHA256`、PKCE `SHA-256` + ES256 DPoP、自定义工具桥接、会话上限退避、二阶段签到）
-  - `qodercn`（QoderCN `COSY` 加密签名、严格单次刷新锁防令牌族吊销、多桶配额、每日 10:00 签到一次）
-  - `traecn`（TRAECN `User-Agent: node` 抗风控、桌面 `tc` 密文导入、ECDSA P-256 `DeviceProof`、Fail-Closed WAL 幂等签到）
-  - `apiconnector`（标准 OpenAI Chat / OpenAI Responses / Anthropic Messages 转发，回传缓存读写用量）
-  - `workbuddy`（CN/Global 双区域、两阶段 OAuth、防 10085 计费头、Prompt Guard、6004 模型冷却、猫咪旅行）
 - **New-API 企业级多用户体系**：Root / Admin / User 三级 RBAC、多 `sk-kr-...` 令牌、微单位配额与兑换码、高密度消费日志、跨模型降级链、Webhook 告警（飞书/企微/Telegram/通用 HMAC）、远程 JSON 插件索引源、Prometheus `/metrics`。
 - **多实例连接**：独立的 `kr-inst-...` 实例 API 密钥（哈希存储、仅创建时展示一次）用于实例间认证；顶栏右侧可切换远程实例，账号池与分组请求由本机后端代理，浏览器不跳转到对方地址。人类登录仍走会话 Cookie，便于后续叠加 SSO / Passkey。
 
-## 官方插件 Submodule
+## 插件 Submodule
 
-主仓库 `plugins/` 下的五个官方 builtin 插件以 Git submodule 挂载，源码分别保存在独立仓库。主仓库只记录对应提交指针，不改动根目录 `pyproject.toml`。
+主仓库 `plugins/` 下通过 Git submodule 挂载各独立插件仓库，源码与开源协议由对应仓库独立维护。主仓库只记录提交指针，不改动根目录 `pyproject.toml`。
 
-| 主仓库路径 | 独立仓库 |
-| --- | --- |
-| `plugins/qodercn` | [KanadrouteProject/kanadroute-plugin-qoder](https://github.com/KanadrouteProject/kanadroute-plugin-qoder) |
-| `plugins/codearts` | [KanadrouteProject/kanadroute-plugin-codearts](https://github.com/KanadrouteProject/kanadroute-plugin-codearts) |
-| `plugins/traecn` | [KanadrouteProject/kanadroute-plugin-trae](https://github.com/KanadrouteProject/kanadroute-plugin-trae) |
-| `plugins/workbuddy` | [KanadrouteProject/kanadroute-plugin-workbuddy](https://github.com/KanadrouteProject/kanadroute-plugin-workbuddy) |
-| `plugins/apiconnector` | [KanadrouteProject/kanadroute-plugin-apiconnector](https://github.com/KanadrouteProject/kanadroute-plugin-apiconnector) |
+| 主仓库路径 | 独立仓库 | 开源协议 |
+| --- | --- | --- |
+| `plugins/qodercn` | [KanadrouteProject/kanadroute-plugin-qoder](https://github.com/KanadrouteProject/kanadroute-plugin-qoder) | MIT |
+| `plugins/codearts` | [KanadrouteProject/kanadroute-plugin-codearts](https://github.com/KanadrouteProject/kanadroute-plugin-codearts) | MIT |
+| `plugins/traecn` | [KanadrouteProject/kanadroute-plugin-trae](https://github.com/KanadrouteProject/kanadroute-plugin-trae) | MIT |
+| `plugins/workbuddy` | [KanadrouteProject/kanadroute-plugin-workbuddy](https://github.com/KanadrouteProject/kanadroute-plugin-workbuddy) | MIT |
+| `plugins/apiconnector` | [KanadrouteProject/kanadroute-plugin-apiconnector](https://github.com/KanadrouteProject/kanadroute-plugin-apiconnector) | AGPL-3.0 |
 
 首次克隆请带上 submodule：
 
@@ -45,7 +39,7 @@ git clone --recurse-submodules https://github.com/KanadrouteProject/Kanadroute.g
 git submodule update --init --recursive
 ```
 
-更新某个官方插件到其远程最新提交：
+更新某个插件到其远程最新提交：
 
 ```powershell
 git submodule update --remote plugins/qodercn
@@ -56,7 +50,7 @@ git submodule update --remote plugins/qodercn
 ## 快速启动
 
 ```powershell
-# 0. 拉取官方 builtin 插件 submodule
+# 0. 拉取插件 submodule
 git submodule update --init --recursive
 
 # 1. 安装后端依赖
@@ -99,5 +93,10 @@ uv run kanadroute plugin validate <dir>      # 清单校验 + 隔离子进程导
 uv run kanadroute plugin pack <dir>          # 打包为可上传的 .zip 并输出 SHA-256
 ```
 
-更多说明见 [docs/README.md](docs/README.md)。
+更多说明见 [docs/](docs/README.md)。
 
+
+## 开源协议
+
+- Kanadroute 主仓库（含 `kanadroute-sdk` 与前端控制台）及 `APIConnector` 插件使用 **GNU Affero General Public License v3.0 (AGPL-3.0)**，详见 [LICENSE](LICENSE)。
+- 其余示例插件（`codearts`、`qodercn`、`traecn`、`workbuddy`）均使用 **MIT License**，详见各插件仓库根目录的 `LICENSE`。

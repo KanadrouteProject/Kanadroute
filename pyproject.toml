@@ -3,6 +3,7 @@ name = "kanadroute"
 version = "1.0.0"
 description = "Unified microkernel 2OAPI gateway with multi-user RBAC, hot-pluggable provider plugins, and New-API style shadcn/ui console."
 requires-python = ">=3.12"
+license = { file = "LICENSE" }
 dependencies = [
     "kanadroute-sdk",
     "fastapi>=0.115.0",

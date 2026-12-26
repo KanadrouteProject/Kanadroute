@@ -1,14 +1,14 @@
-# 官方内置插件
+# 插件 Submodule
 
-这些目录是 Kanadroute 主仓库中的 builtin 插件，并以 Git submodule 分别链接到独立远程仓库。主仓库通过 `.gitmodules` 记录路径和远程地址，插件源码本身保存在对应独立仓库中。
+这些目录是 Kanadroute 主仓库通过 Git submodule 挂载的独立插件仓库。主仓库通过 `.gitmodules` 记录路径和远程地址，插件源码与开源协议均由对应独立仓库维护。
 
-| 主仓库路径 | 独立仓库 |
-| --- | --- |
-| `plugins/qodercn` | https://github.com/KanadrouteProject/kanadroute-plugin-qoder |
-| `plugins/codearts` | https://github.com/KanadrouteProject/kanadroute-plugin-codearts |
-| `plugins/traecn` | https://github.com/KanadrouteProject/kanadroute-plugin-trae |
-| `plugins/workbuddy` | https://github.com/KanadrouteProject/kanadroute-plugin-workbuddy |
-| `plugins/apiconnector` | https://github.com/KanadrouteProject/kanadroute-plugin-apiconnector |
+| 主仓库路径 | 独立仓库 | 开源协议 |
+| --- | --- | --- |
+| `plugins/qodercn` | https://github.com/KanadrouteProject/kanadroute-plugin-qoder | MIT |
+| `plugins/codearts` | https://github.com/KanadrouteProject/kanadroute-plugin-codearts | MIT |
+| `plugins/traecn` | https://github.com/KanadrouteProject/kanadroute-plugin-trae | MIT |
+| `plugins/workbuddy` | https://github.com/KanadrouteProject/kanadroute-plugin-workbuddy | MIT |
+| `plugins/apiconnector` | https://github.com/KanadrouteProject/kanadroute-plugin-apiconnector | AGPL-3.0 |
 
 ## 拉取与更新
 
@@ -19,7 +19,7 @@ git clone --recurse-submodules https://github.com/KanadrouteProject/Kanadroute.g
 # 已经克隆后补齐 submodule
 git submodule update --init --recursive
 
-# 将某个官方插件更新到独立仓库最新提交
+# 将某个插件更新到独立仓库最新提交
 git submodule update --remote plugins/workbuddy
 ```
 
