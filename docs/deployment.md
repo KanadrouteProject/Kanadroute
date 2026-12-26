@@ -95,16 +95,16 @@ volumes:
 
 ---
 
-## GHCR 自动构建流程说明
+## GHCR 手动构建流程说明
 
 工作流文件位于 [`.github/workflows/docker-publish.yml`](../.github/workflows/docker-publish.yml)：
 
-- **触发时机**：
-  - 推送到 `main` 分支：运行验证后构建双架构镜像并更新 `:latest`、`:main`、`:sha-<short>`；
-  - 推送 `v*.*.*` 标签：额外发布语义化版本标签（如 `:1.2.3`、`:1.2`）；
-  - Pull Request：仅执行测试、前端构建与 `linux/amd64` Docker 构建校验，不推送镜像；
-  - 手动触发（`workflow_dispatch`）：可勾选 `update_submodules` 在构建前拉取五个官方插件 submodule 的最新远程提交。
-- **验证门禁**：`verify` 任务先运行 `pytest` 与前端 `pnpm run build`，全部通过后才会执行 `build-and-push`，避免损坏提交覆盖 `:latest`。
+- **触发方式**：仅支持手动触发（`workflow_dispatch`），推送代码、创建标签或 Pull Request 不会再自动构建镜像。
+- **手动输入参数**：
+  - `version`（必填）：待发布的语义化版本号（如 `v1.1.0`、`1.1.0` 或 `v1.2.0-rc.1`）；工作流会先校验格式，然后发布 `:<vX.Y.Z>`、`:<X.Y.Z>`、`:<X.Y>`（仅正式版）和 `:sha-<short>` 标签；
+  - `push_latest`（默认 `true`）：是否同时更新 `:latest` 标签；
+  - `update_submodules`（默认 `false`）：是否在构建前拉取五个官方插件 submodule 的最新远程提交（不会更新 `packages/kanadroute-sdk`）。
+- **验证门禁**：`verify` 任务先校验版本号并运行 `pytest` 与前端 `pnpm run build`，全部通过后才会执行 `build-and-push`，避免损坏提交覆盖 `:latest`。
 - **供应链安全**：启用 BuildKit GHA 缓存、SPDX SBOM、provenance 证明与 GitHub Artifact Attestations。
 
 ### 首次启用注意事项

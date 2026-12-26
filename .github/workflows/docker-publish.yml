@@ -1,21 +1,16 @@
 name: Build and Publish GHCR Image
 
 on:
-  push:
-    branches: ["main"]
-    tags: ["v*.*.*"]
-    paths-ignore:
-      - "docs/**"
-      - "README.md"
-      - "AGENT.md"
-  pull_request:
-    branches: ["main"]
-    paths-ignore:
-      - "docs/**"
-      - "README.md"
-      - "AGENT.md"
   workflow_dispatch:
     inputs:
+      version:
+        type: string
+        required: true
+        description: "Release version to publish (e.g. v1.1.0, 1.1.0, or v1.2.0-rc.1)"
+      push_latest:
+        type: boolean
+        default: true
+        description: "Also tag and push :latest"
       update_submodules:
         type: boolean
         default: false
@@ -23,7 +18,7 @@ on:
 
 concurrency:
   group: docker-publish-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 env:
   REGISTRY: ghcr.io
@@ -34,7 +29,36 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      version_bare: ${{ steps.version.outputs.version_bare }}
+      version_vtag: ${{ steps.version.outputs.version_vtag }}
+      version_minor: ${{ steps.version.outputs.version_minor }}
+      is_prerelease: ${{ steps.version.outputs.is_prerelease }}
     steps:
+      - name: Validate version input
+        id: version
+        env:
+          VERSION_INPUT: ${{ inputs.version }}
+        run: |
+          raw="$(printf '%s' "$VERSION_INPUT" | xargs)"
+          if ! [[ "$raw" =~ ^v?([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid version '$raw'. Expected semver like v1.1.0, 1.1.0, or v1.2.0-rc.1"
+            exit 1
+          fi
+          major="${BASH_REMATCH[1]}"
+          minor="${BASH_REMATCH[2]}"
+          patch="${BASH_REMATCH[3]}"
+          pre="${BASH_REMATCH[4]}"
+          version_bare="${major}.${minor}.${patch}${pre}"
+          version_vtag="v${version_bare}"
+          version_minor="${major}.${minor}"
+          is_prerelease="$([ -n "$pre" ] && echo true || echo false)"
+          echo "version_bare=${version_bare}" >> "$GITHUB_OUTPUT"
+          echo "version_vtag=${version_vtag}" >> "$GITHUB_OUTPUT"
+          echo "version_minor=${version_minor}" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=${is_prerelease}" >> "$GITHUB_OUTPUT"
+          echo "Validated version tags: ${version_vtag}, ${version_bare} (minor=${version_minor}, prerelease=${is_prerelease})"
+
       - name: Checkout repository with plugin submodules
         uses: actions/checkout@v4
         with:
@@ -42,7 +66,7 @@ jobs:
           token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
 
       - name: Optionally update official plugin submodules
-        if: github.event_name == 'workflow_dispatch' && inputs.update_submodules
+        if: ${{ inputs.update_submodules }}
         run: git submodule update --remote plugins/qodercn plugins/codearts plugins/traecn plugins/workbuddy plugins/apiconnector
 
       - name: Verify SDK and official plugin submodules
@@ -100,7 +124,7 @@ jobs:
           token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
 
       - name: Optionally update official plugin submodules
-        if: github.event_name == 'workflow_dispatch' && inputs.update_submodules
+        if: ${{ inputs.update_submodules }}
         run: git submodule update --remote plugins/qodercn plugins/codearts plugins/traecn plugins/workbuddy plugins/apiconnector
 
       - name: Verify SDK and official plugin submodules
@@ -111,14 +135,12 @@ jobs:
           done
 
       - name: Set up QEMU
-        if: github.event_name != 'pull_request'
         uses: docker/setup-qemu-action@v3
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
       - name: Log in to GitHub Container Registry
-        if: github.event_name != 'pull_request'
         uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
@@ -131,16 +153,15 @@ jobs:
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
-            type=ref,event=branch
-            type=ref,event=pr
-            type=semver,pattern=v{{version}}
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=${{ needs.verify.outputs.version_vtag }}
+            type=raw,value=${{ needs.verify.outputs.version_bare }}
+            type=raw,value=${{ needs.verify.outputs.version_minor }},enable=${{ needs.verify.outputs.is_prerelease == 'false' }}
+            type=raw,value=latest,enable=${{ inputs.push_latest }}
             type=sha,prefix=sha-,format=short
-            type=raw,value=latest,enable={{is_default_branch}}
           labels: |
             org.opencontainers.image.title=Kanadroute
             org.opencontainers.image.description=Unified microkernel 2OAPI gateway with multi-user RBAC and hot-pluggable provider plugins
+            org.opencontainers.image.version=${{ needs.verify.outputs.version_bare }}
 
       - name: Build and push image
         id: build
@@ -148,8 +169,8 @@ jobs:
         with:
           context: .
           file: ./Dockerfile
-          platforms: ${{ github.event_name == 'pull_request' && 'linux/amd64' || 'linux/amd64,linux/arm64' }}
-          push: ${{ github.event_name != 'pull_request' }}
+          platforms: linux/amd64,linux/arm64
+          push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
@@ -158,12 +179,10 @@ jobs:
           provenance: mode=max
 
       - name: Normalize image repository name
-        if: github.event_name != 'pull_request'
         id: repo
         run: echo "name=${IMAGE_NAME,,}" >> "$GITHUB_OUTPUT"
 
       - name: Attest build provenance
-        if: github.event_name != 'pull_request'
         uses: actions/attest-build-provenance@v2
         with:
           subject-name: ${{ env.REGISTRY }}/${{ steps.repo.outputs.name }}
