@@ -40,6 +40,14 @@ def _account_dto(acc: StoredAccount, kernel) -> dict[str, Any]:
     rt = kernel.pool.runtime_for(acc.id, acc.plugin_id, acc.region)
     now = time.time()
     state = dict(acc.state_json) if isinstance(acc.state_json, dict) else {}
+    effective_concurrency_limit = acc.concurrency_limit
+    plug_rt = kernel.registry.get(acc.plugin_id)
+    if plug_rt is not None and plug_rt.status == "active":
+        inst = plug_rt.instance
+        if hasattr(inst, "get_account_concurrency_limit"):
+            effective_concurrency_limit = int(inst.get_account_concurrency_limit(acc.to_context()))
+        elif acc.concurrency_limit <= 0:
+            effective_concurrency_limit = int(inst.get_account_concurrency_default())
     return {
         "id": acc.id,
         "plugin_id": acc.plugin_id,
@@ -59,6 +67,7 @@ def _account_dto(acc: StoredAccount, kernel) -> dict[str, Any]:
         "auth_error_at": acc.auth_error_at.isoformat() if acc.auth_error_at else None,
         "cred_generation": acc.cred_generation,
         "concurrency_limit": acc.concurrency_limit,
+        "effective_concurrency_limit": effective_concurrency_limit,
         "active_requests": kernel.concurrency.active_for_account(acc.id),
         "checkin_enabled": acc.checkin_enabled,
         "cooldown_remaining": rt.cooldown_remaining(now),

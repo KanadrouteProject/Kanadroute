@@ -621,6 +621,15 @@ class GatewayDispatcher:
                     max_tries = len(candidates) if allow_failover else 1
                     idx = 0
                     auth_retried_ids: set[str] = set()
+                    reject_on_concurrency = (
+                        plugin.reject_on_account_concurrency_limit()
+                        if hasattr(plugin, "reject_on_account_concurrency_limit")
+                        else False
+                    )
+                    concurrency_rejected = False
+                    rejected_reason: str | None = None
+                    rejected_limit = 0
+                    rejected_scope: str | None = None
                     while idx < len(candidates) and (idx < max_tries or len(auth_retried_ids) > 0):
                         acc = candidates[idx]
                         idx += 1
@@ -629,18 +638,27 @@ class GatewayDispatcher:
                         if acc.id in session_backoff and time.monotonic() < session_backoff[acc.id]:
                             continue
 
-                        # Dynamic concurrency bind (FIFO wait if saturated)
-                        acc_limit = acc.concurrency_limit or plugin.get_account_concurrency_default()
+                        # Dynamic concurrency bind (FIFO wait if saturated, or fail-fast if plugin requests it)
+                        if hasattr(plugin, "get_account_concurrency_limit"):
+                            acc_limit = plugin.get_account_concurrency_limit(acc)
+                        else:
+                            acc_limit = acc.concurrency_limit or plugin.get_account_concurrency_default()
                         plugin_limit = plugin.get_global_concurrency_default()
-                        bound = await self.concurrency.try_bind_account(
+                        if hasattr(plugin, "get_concurrency_scope"):
+                            scope_key, scope_limit = plugin.get_concurrency_scope(acc)
+                        else:
+                            scope_key, scope_limit = (None, 0)
+                        bound, reject_reason = await self.concurrency.try_bind_account_with_reason(
                             ticket,
                             target.runtime.manifest.id,
                             plugin_limit,
                             acc.id,
                             acc_limit,
+                            scope_key=scope_key,
+                            scope_limit=scope_limit,
                         )
                         if not bound:
-                            if not allow_failover or len(candidates) == 1:
+                            if not reject_on_concurrency and (not allow_failover or len(candidates) == 1):
                                 woken = await self.concurrency.wait_for_slot(
                                     is_disconnected=request.is_disconnected
                                 )
@@ -651,14 +669,28 @@ class GatewayDispatcher:
                                         error_type="rate_limit_error",
                                         code="queue_timeout",
                                     )
-                                bound = await self.concurrency.try_bind_account(
+                                bound, reject_reason = await self.concurrency.try_bind_account_with_reason(
                                     ticket,
                                     target.runtime.manifest.id,
                                     plugin_limit,
                                     acc.id,
                                     acc_limit,
+                                    scope_key=scope_key,
+                                    scope_limit=scope_limit,
                                 )
                             if not bound:
+                                concurrency_rejected = True
+                                rejected_reason = reject_reason
+                                rejected_scope = scope_key
+                                rejected_limit = (
+                                    scope_limit
+                                    if reject_reason == "scope_limit"
+                                    else (
+                                        plugin_limit
+                                        if reject_reason == "plugin_limit"
+                                        else acc_limit
+                                    )
+                                )
                                 continue
 
                         # Proactive token refresh if near expiry
@@ -794,6 +826,29 @@ class GatewayDispatcher:
                                 await self.concurrency.unbind_account(ticket)
                         if not allow_failover:
                             break
+
+                    if (
+                        last_err is None or last_err.upstream_code == "no_available_account"
+                    ) and concurrency_rejected:
+                        suffix = f" (limit={rejected_limit})" if rejected_limit > 0 else ""
+                        if rejected_reason == "scope_limit":
+                            if rejected_scope and rejected_scope.endswith(":cn"):
+                                msg = f"并发数超限: 国内版 (CN) 总并发数已达上限{suffix}"
+                            elif rejected_scope and rejected_scope.endswith(":global"):
+                                msg = f"并发数超限: 国际版 (Global) 总并发数已达上限{suffix}"
+                            else:
+                                msg = f"并发数超限: 区域总并发数已达上限{suffix}"
+                        elif rejected_reason == "plugin_limit":
+                            msg = f"并发数超限: 插件总并发数已达上限{suffix}"
+                        else:
+                            msg = f"并发数超限: 单账号并发数已达上限{suffix}"
+                        last_err = UpstreamError(
+                            UpstreamErrorKind.SOFT_RATE,
+                            msg,
+                            http_status=429,
+                            upstream_code="concurrency_limit",
+                            error_type="rate_limit_error",
+                        )
                 finally:
                     if not keep_runtime:
                         target.runtime.exit()

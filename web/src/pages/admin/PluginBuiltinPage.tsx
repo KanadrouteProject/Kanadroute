@@ -33,7 +33,7 @@ import {
 } from '@/components/ui/card'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { Input } from '@/components/ui/input'
-import { Field, FieldLabel } from '@/components/ui/field'
+import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { Progress } from '@/components/ui/progress'
 import { Separator } from '@/components/ui/separator'
@@ -101,6 +101,8 @@ export function PluginBuiltinPage() {
   const [detailSections, setDetailSections] = useState<DetailSection[]>([])
   const [aliasDraft, setAliasDraft] = useState('')
   const [savingAlias, setSavingAlias] = useState(false)
+  const [concurrencyDraft, setConcurrencyDraft] = useState('0')
+  const [savingConcurrency, setSavingConcurrency] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [pickerAccount, setPickerAccount] = useState<AccountDTO | null>(null)
   const [pickerModels, setPickerModels] = useState<UpstreamModelOption[]>([])
@@ -182,6 +184,7 @@ export function PluginBuiltinPage() {
   const openDetail = async (acc: AccountDTO) => {
     setDetailAccount(acc)
     setAliasDraft(acc.alias || '')
+    setConcurrencyDraft(String(acc.concurrency_limit ?? 0))
     setDetailSections([])
     try {
       const res = await apiFetch<{ account: AccountDTO; detail_sections: DetailSection[] }>(
@@ -189,6 +192,7 @@ export function PluginBuiltinPage() {
       )
       setDetailAccount(res.account)
       setAliasDraft(res.account.alias || '')
+      setConcurrencyDraft(String(res.account.concurrency_limit ?? 0))
       setDetailSections(res.detail_sections)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '读取账号详情失败')
@@ -740,6 +744,56 @@ export function PluginBuiltinPage() {
                     保存别名
                   </Button>
                 </div>
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="plugin-account-concurrency">单账号并发上限</FieldLabel>
+                <div className="flex items-center gap-2">
+                  <Input
+                    id="plugin-account-concurrency"
+                    type="number"
+                    min={0}
+                    value={concurrencyDraft}
+                    onChange={(e) => setConcurrencyDraft(e.target.value)}
+                    placeholder="0 表示跟随插件默认"
+                  />
+                  <Button
+                    size="sm"
+                    disabled={savingConcurrency}
+                    onClick={async () => {
+                      if (!detailAccount) return
+                      setSavingConcurrency(true)
+                      try {
+                        const nextLimit = Math.max(0, Math.floor(Number(concurrencyDraft) || 0))
+                        const res = await apiFetch<{ account: AccountDTO }>(`/api/accounts/${detailAccount.id}`, {
+                          method: 'PATCH',
+                          body: JSON.stringify({ concurrency_limit: nextLimit }),
+                        })
+                        setDetailAccount(res.account)
+                        setConcurrencyDraft(String(res.account.concurrency_limit ?? 0))
+                        const detailRes = await apiFetch<{ account: AccountDTO; detail_sections: DetailSection[] }>(
+                          `/api/accounts/${detailAccount.id}`,
+                        )
+                        setDetailAccount(detailRes.account)
+                        setDetailSections(detailRes.detail_sections)
+                        toast.success('单账号并发上限已保存')
+                        await load()
+                      } catch (err) {
+                        toast.error(err instanceof Error ? err.message : '保存并发上限失败')
+                      } finally {
+                        setSavingConcurrency(false)
+                      }
+                    }}
+                  >
+                    保存并发
+                  </Button>
+                </div>
+                <FieldDescription>
+                  0 表示跟随插件默认（当前生效：
+                  {(detailAccount.effective_concurrency_limit ?? detailAccount.concurrency_limit) > 0
+                    ? detailAccount.effective_concurrency_limit ?? detailAccount.concurrency_limit
+                    : '不限'}
+                  ）。
+                </FieldDescription>
               </Field>
               <Separator />
               <PluginDetailSections sections={detailSections} />

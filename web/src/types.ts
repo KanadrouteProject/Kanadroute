@@ -295,6 +295,7 @@ export interface AccountDTO {
   auth_error_code: string | null
   cred_generation: number
   concurrency_limit: number
+  effective_concurrency_limit?: number
   active_requests: number
   checkin_enabled: boolean
   cooldown_remaining: number

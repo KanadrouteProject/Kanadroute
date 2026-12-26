@@ -19,6 +19,8 @@ class ConcurrencyTicket:
     global_held: bool = False
     plugin_id: str | None = None
     plugin_held: bool = False
+    scope_key: str | None = None
+    scope_held: bool = False
     account_id: str | None = None
     account_held: bool = False
     cancel_scope: anyio.CancelScope | None = None
@@ -37,6 +39,7 @@ class ConcurrencyManager:
         self.wait_timeout = wait_timeout
         self._global_active = 0
         self._plugin_active: dict[str, int] = {}
+        self._scope_active: dict[str, int] = {}
         self._account_active: dict[str, int] = {}
         self._account_tickets: dict[str, dict[str, ConcurrencyTicket]] = {}
         self._waiters: deque[asyncio.Event] = deque()
@@ -46,6 +49,7 @@ class ConcurrencyManager:
         return {
             "global_active": self._global_active,
             "plugin_active": dict(self._plugin_active),
+            "scope_active": dict(self._scope_active),
             "account_active": dict(self._account_active),
             "queued": len(self._waiters),
         }
@@ -56,11 +60,17 @@ class ConcurrencyManager:
     def active_for_plugin(self, plugin_id: str) -> int:
         return self._plugin_active.get(plugin_id, 0)
 
+    def active_for_scope(self, scope_key: str) -> int:
+        return self._scope_active.get(scope_key, 0)
+
     def _can_take_global(self, limit: int) -> bool:
         return limit <= 0 or self._global_active < limit
 
     def _can_take_plugin(self, plugin_id: str, limit: int) -> bool:
         return limit <= 0 or self._plugin_active.get(plugin_id, 0) < limit
+
+    def _can_take_scope(self, scope_key: str | None, limit: int) -> bool:
+        return not scope_key or limit <= 0 or self._scope_active.get(scope_key, 0) < limit
 
     def _can_take_account(self, account_id: str, limit: int) -> bool:
         return limit <= 0 or self._account_active.get(account_id, 0) < limit
@@ -83,6 +93,41 @@ class ConcurrencyManager:
             ticket.global_held = True
             return True
 
+    async def try_bind_account_with_reason(
+        self,
+        ticket: ConcurrencyTicket,
+        plugin_id: str,
+        plugin_limit: int,
+        account_id: str,
+        account_limit: int,
+        *,
+        scope_key: str | None = None,
+        scope_limit: int = 0,
+    ) -> tuple[bool, str | None]:
+        async with self._lock:
+            if ticket.account_held and ticket.account_id == account_id:
+                return (True, None)
+            if ticket.account_held:
+                self._unbind_locked(ticket)
+            if not self._can_take_plugin(plugin_id, plugin_limit):
+                return (False, "plugin_limit")
+            if not self._can_take_scope(scope_key, scope_limit):
+                return (False, "scope_limit")
+            if not self._can_take_account(account_id, account_limit):
+                return (False, "account_limit")
+            self._plugin_active[plugin_id] = self._plugin_active.get(plugin_id, 0) + 1
+            if scope_key:
+                self._scope_active[scope_key] = self._scope_active.get(scope_key, 0) + 1
+                ticket.scope_key = scope_key
+                ticket.scope_held = True
+            self._account_active[account_id] = self._account_active.get(account_id, 0) + 1
+            ticket.plugin_id = plugin_id
+            ticket.plugin_held = True
+            ticket.account_id = account_id
+            ticket.account_held = True
+            self._account_tickets.setdefault(account_id, {})[ticket.ticket_id] = ticket
+            return (True, None)
+
     async def try_bind_account(
         self,
         ticket: ConcurrencyTicket,
@@ -90,24 +135,20 @@ class ConcurrencyManager:
         plugin_limit: int,
         account_id: str,
         account_limit: int,
+        *,
+        scope_key: str | None = None,
+        scope_limit: int = 0,
     ) -> bool:
-        async with self._lock:
-            if ticket.account_held and ticket.account_id == account_id:
-                return True
-            if ticket.account_held:
-                self._unbind_locked(ticket)
-            if not self._can_take_plugin(plugin_id, plugin_limit):
-                return False
-            if not self._can_take_account(account_id, account_limit):
-                return False
-            self._plugin_active[plugin_id] = self._plugin_active.get(plugin_id, 0) + 1
-            self._account_active[account_id] = self._account_active.get(account_id, 0) + 1
-            ticket.plugin_id = plugin_id
-            ticket.plugin_held = True
-            ticket.account_id = account_id
-            ticket.account_held = True
-            self._account_tickets.setdefault(account_id, {})[ticket.ticket_id] = ticket
-            return True
+        bound, _ = await self.try_bind_account_with_reason(
+            ticket,
+            plugin_id,
+            plugin_limit,
+            account_id,
+            account_limit,
+            scope_key=scope_key,
+            scope_limit=scope_limit,
+        )
+        return bound
 
     async def unbind_account(self, ticket: ConcurrencyTicket) -> None:
         async with self._lock:
@@ -122,6 +163,14 @@ class ConcurrencyManager:
             else:
                 self._plugin_active[ticket.plugin_id] = cur
             ticket.plugin_held = False
+        if ticket.scope_held and ticket.scope_key:
+            cur = self._scope_active.get(ticket.scope_key, 0) - 1
+            if cur <= 0:
+                self._scope_active.pop(ticket.scope_key, None)
+            else:
+                self._scope_active[ticket.scope_key] = cur
+            ticket.scope_held = False
+            ticket.scope_key = None
         if ticket.account_held and ticket.account_id:
             cur = self._account_active.get(ticket.account_id, 0) - 1
             if cur <= 0:

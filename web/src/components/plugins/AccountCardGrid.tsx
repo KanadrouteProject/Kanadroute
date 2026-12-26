@@ -47,6 +47,7 @@ function readDotPath(obj: Record<string, unknown>, path: string): unknown {
 }
 
 export function buildDefaultAccountFields(account: AccountDTO): AccountCardField[] {
+  const effLimit = account.effective_concurrency_limit ?? account.concurrency_limit
   return [
     { key: 'region', label: '区域', value: account.region, format: 'badge' },
     { key: 'kind', label: '类型', value: account.kind, format: 'badge' },
@@ -54,7 +55,7 @@ export function buildDefaultAccountFields(account: AccountDTO): AccountCardField
     {
       key: 'concurrency',
       label: '当前并发',
-      value: `${account.active_requests}/${account.concurrency_limit || '∞'}`,
+      value: `${account.active_requests}/${effLimit > 0 ? effLimit : '∞'}`,
       format: 'mono',
     },
     { key: 'last_checkin', label: '每日签到', value: account.last_checkin, format: 'text' },
