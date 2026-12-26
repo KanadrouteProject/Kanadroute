@@ -83,7 +83,7 @@ def extract_session_token(request: Request) -> str | None:
     auth = request.headers.get("authorization", "")
     if auth.lower().startswith("bearer "):
         candidate = auth[7:].strip()
-        if candidate and not candidate.startswith("sk-kr-"):
+        if candidate and not candidate.startswith("sk-kr-") and not candidate.startswith("kr-inst-"):
             return candidate
     return None
 

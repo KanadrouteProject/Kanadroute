@@ -6,7 +6,9 @@ import { Spinner } from '@/components/ui/spinner'
 import { ThemeProvider } from '@/components/theme-provider'
 import { AuthProvider, useAuth } from '@/context/auth'
 import { GroupsProvider } from '@/context/groups'
+import { InstancesProvider, useInstances } from '@/context/instances'
 import { PluginNavProvider } from '@/context/plugin-nav'
+import { InstanceContextBanner } from '@/components/layout/InstanceContextBanner'
 import { AppSidebar } from '@/components/layout/AppSidebar'
 import { TopBar } from '@/components/layout/TopBar'
 import { SetupRootPage } from '@/pages/SetupRoot'
@@ -58,46 +60,58 @@ function AuthenticatedLayout() {
   const isAdmin = user.role === 'admin' || user.role === 'root'
 
   return (
-    <GroupsProvider>
-      <PluginNavProvider>
-        <SidebarProvider>
-          <AppSidebar />
-          <SidebarInset>
-            <TopBar />
-            <main
-              data-vt-main
-              data-page-focus
-              tabIndex={-1}
-              className="flex flex-1 flex-col p-4 outline-none md:p-6"
-            >
-              <div key={location.pathname} className="kr-page-enter flex flex-1 flex-col">
-                <Routes>
-                  <Route path="/" element={<DashboardPage />} />
-                  <Route path="/playground" element={<PlaygroundPage />} />
-                  <Route path="/models" element={<ModelSquarePage />} />
-                  <Route path="/tokens" element={<TokensPage />} />
-                  <Route path="/logs" element={<LogsPage />} />
-                  <Route path="/billing" element={<BillingPage />} />
-                  {isAdmin && (
-                    <>
-                      <Route path="/admin/plugins" element={<AdminPluginsPage />} />
-                      <Route path="/admin/accounts" element={<AdminAccountsPage />} />
-                      <Route path="/admin/p/:pluginId/:pageId" element={<PluginBuiltinPage />} />
-                      <Route path="/admin/routing" element={<AdminRoutingPage />} />
-                      <Route path="/admin/users" element={<AdminUsersPage />} />
-                      <Route path="/admin/groups" element={<AdminGroupsPage />} />
-                      <Route path="/admin/groups/:groupId" element={<AdminGroupsPage />} />
-                      <Route path="/admin/system" element={<AdminSystemPage />} />
-                    </>
-                  )}
-                  <Route path="*" element={<Navigate to="/" replace />} />
-                </Routes>
-              </div>
-            </main>
-          </SidebarInset>
-        </SidebarProvider>
-      </PluginNavProvider>
-    </GroupsProvider>
+    <InstancesProvider>
+      <GroupsProvider>
+        <PluginNavProvider>
+          <SidebarProvider>
+            <AppSidebar />
+            <SidebarInset>
+              <TopBar />
+              <main
+                data-vt-main
+                data-page-focus
+                tabIndex={-1}
+                className="flex flex-1 flex-col p-4 outline-none md:p-6"
+              >
+                <AuthenticatedMain isAdmin={isAdmin} pathname={location.pathname} />
+              </main>
+            </SidebarInset>
+          </SidebarProvider>
+        </PluginNavProvider>
+      </GroupsProvider>
+    </InstancesProvider>
+  )
+}
+
+function AuthenticatedMain({ isAdmin, pathname }: { isAdmin: boolean; pathname: string }) {
+  const { activeId } = useInstances()
+  return (
+    <>
+      {isAdmin && <InstanceContextBanner />}
+      <div key={`${pathname}:${activeId}`} className="kr-page-enter flex flex-1 flex-col">
+        <Routes>
+          <Route path="/" element={<DashboardPage />} />
+          <Route path="/playground" element={<PlaygroundPage />} />
+          <Route path="/models" element={<ModelSquarePage />} />
+          <Route path="/tokens" element={<TokensPage />} />
+          <Route path="/logs" element={<LogsPage />} />
+          <Route path="/billing" element={<BillingPage />} />
+          {isAdmin && (
+            <>
+              <Route path="/admin/plugins" element={<AdminPluginsPage />} />
+              <Route path="/admin/accounts" element={<AdminAccountsPage />} />
+              <Route path="/admin/p/:pluginId/:pageId" element={<PluginBuiltinPage />} />
+              <Route path="/admin/routing" element={<AdminRoutingPage />} />
+              <Route path="/admin/users" element={<AdminUsersPage />} />
+              <Route path="/admin/groups" element={<AdminGroupsPage />} />
+              <Route path="/admin/groups/:groupId" element={<AdminGroupsPage />} />
+              <Route path="/admin/system" element={<AdminSystemPage />} />
+            </>
+          )}
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </div>
+    </>
   )
 }
 

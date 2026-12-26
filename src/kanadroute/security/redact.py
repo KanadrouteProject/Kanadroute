@@ -26,6 +26,7 @@ _SENSITIVE_PATH_FRAGMENTS = (
     "/api/accounts/",
     "/api/tokens",
     "/api/alerts",
+    "/api/instance",
 )
 
 

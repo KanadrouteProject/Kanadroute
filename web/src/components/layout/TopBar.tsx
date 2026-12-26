@@ -28,6 +28,7 @@ import {
   CommandList,
 } from '@/components/ui/command'
 import { ThemeToggle } from '@/components/theme-toggle'
+import { InstanceSwitcher } from '@/components/layout/InstanceSwitcher'
 import { useAuth } from '@/context/auth'
 import { useGroups } from '@/context/groups'
 import { usePluginNav } from '@/context/plugin-nav'
@@ -121,6 +122,7 @@ export function TopBar() {
             <span className="tabular-nums">{activePlugins} 插件在线</span>
           </Badge>
         )}
+        <InstanceSwitcher />
         <ThemeToggle />
       </div>
 

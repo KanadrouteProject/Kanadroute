@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 
 from . import __version__
-from .api import accounts, auth, billing, logs, models, playground, plugins, system, tokens, users
+from .api import accounts, auth, billing, instances, logs, models, playground, plugins, system, tokens, users
 from .config import Settings
 from .gateway import anthropic_router, openai_router
 from .gateway.middleware import (
@@ -19,6 +19,7 @@ from .gateway.middleware import (
     NormalizeJSONContentType,
     RequestIDMiddleware,
 )
+from .kernel.instance_proxy import InstanceProxyMiddleware
 from .kernel_service import KanadrouteKernel
 from .security.rbac import require_admin
 from .security.redact import safe_validation_exception_handler
@@ -53,6 +54,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(NormalizeJSONContentType)
     app.add_middleware(BodySizeLimitMiddleware, max_body_mb=cfg.max_body_mb)
     app.add_middleware(RequestIDMiddleware)
+    app.add_middleware(InstanceProxyMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
@@ -97,6 +99,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(logs.router)
     app.include_router(playground.router)
     app.include_router(system.router)
+    app.include_router(instances.router)
 
     # SPA catch-all serving `web/dist`
     web_dist: Path = cfg.resolved_web_dist_dir()

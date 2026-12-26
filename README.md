@@ -19,6 +19,7 @@
   - `apiconnector`（标准 OpenAI Chat / OpenAI Responses / Anthropic Messages 转发，回传缓存读写用量）
   - `workbuddy`（CN/Global 双区域、两阶段 OAuth、防 10085 计费头、Prompt Guard、6004 模型冷却、猫咪旅行）
 - **New-API 企业级多用户体系**：Root / Admin / User 三级 RBAC、多 `sk-kr-...` 令牌、微单位配额与兑换码、高密度消费日志、跨模型降级链、Webhook 告警（飞书/企微/Telegram/通用 HMAC）、远程 JSON 插件索引源、Prometheus `/metrics`。
+- **多实例连接**：独立的 `kr-inst-...` 实例 API 密钥（哈希存储、仅创建时展示一次）用于实例间认证；顶栏右侧可切换远程实例，账号池与分组请求由本机后端代理，浏览器不跳转到对方地址。人类登录仍走会话 Cookie，便于后续叠加 SSO / Passkey。
 
 ## 官方插件 Submodule
 

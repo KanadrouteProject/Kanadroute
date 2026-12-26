@@ -1,3 +1,10 @@
+import {
+  INSTANCE_HEADER,
+  LOCAL_INSTANCE_ID,
+  isProxyableApiPath,
+  readActiveInstanceId,
+} from '@/lib/instance'
+
 export class ApiError extends Error {
   status: number
   payload: unknown
@@ -16,6 +23,14 @@ export async function apiFetch<T = unknown>(
   const headers = new Headers(init.headers)
   if (!(init.body instanceof FormData) && init.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json')
+  }
+  const activeInstance = readActiveInstanceId()
+  if (
+    activeInstance !== LOCAL_INSTANCE_ID &&
+    isProxyableApiPath(url) &&
+    !headers.has(INSTANCE_HEADER)
+  ) {
+    headers.set(INSTANCE_HEADER, activeInstance)
   }
   const resp = await fetch(url, {
     credentials: 'include',

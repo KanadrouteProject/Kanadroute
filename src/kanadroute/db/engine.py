@@ -31,6 +31,7 @@ DEFAULT_SYSTEM_SETTINGS: dict[str, object] = {
     "model_sync_interval_minutes": 30,
     "model_sync_on_startup": True,
     "model_sync_prune_stale": True,
+    "instance_id": "",
     "auth_wallpapers": {
         "items": [
             {
@@ -127,7 +128,15 @@ class Database:
                             val = settings.allow_uv_install
                         elif key == "metrics_public":
                             val = settings.metrics_public
+                    if key == "instance_id" and not val:
+                        from .models import new_id
+
+                        val = new_id()
                     session.add(SystemSetting(key=key, value_json=val))
+                elif key == "instance_id" and not row.value_json:
+                    from .models import new_id
+
+                    row.value_json = new_id()
 
             # Optional env-seeded root account when DB has 0 users
             if settings and settings.root_username and settings.root_password:

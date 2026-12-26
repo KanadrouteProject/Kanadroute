@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { BellRingIcon, PlusIcon, RefreshCwIcon, Trash2Icon } from 'lucide-react'
 import { toast } from 'sonner'
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
@@ -24,6 +25,7 @@ import { useAuth } from '@/context/auth'
 import { apiFetch } from '@/lib/api'
 import { formatDateTime } from '@/lib/format'
 import { WallpaperSettingsSheet } from '@/components/layout/WallpaperSettingsSheet'
+import { InstanceSettingsPanel } from '@/pages/admin/InstanceSettings'
 import type { ModelSyncStatusDTO } from '@/types'
 
 interface WebhookDTO {
@@ -47,6 +49,8 @@ interface AuditDTO {
 export function AdminSystemPage() {
   const { user } = useAuth()
   const isRoot = user?.role === 'root'
+  const [searchParams, setSearchParams] = useSearchParams()
+  const tab = searchParams.get('tab') || 'general'
   const [settings, setSettings] = useState<Record<string, unknown>>({})
   const [runtime, setRuntime] = useState<Record<string, unknown>>({})
   const [webhooks, setWebhooks] = useState<WebhookDTO[]>([])
@@ -133,13 +137,22 @@ export function AdminSystemPage() {
         <p className="text-sm text-muted-foreground">站点安全策略、Webhook 告警通道与运行诊断审计日志</p>
       </div>
 
-      <Tabs defaultValue="general" className="flex flex-col gap-4">
-        <TabsList>
+      <Tabs
+        value={tab}
+        onValueChange={(value) => setSearchParams(value === 'general' ? {} : { tab: value })}
+        className="flex flex-col gap-4"
+      >
+        <TabsList className="flex h-auto flex-wrap">
           <TabsTrigger value="general">站点与安全</TabsTrigger>
           <TabsTrigger value="wallpaper">登录壁纸</TabsTrigger>
+          <TabsTrigger value="instances">多实例连接</TabsTrigger>
           <TabsTrigger value="alerts">告警 Webhook ({webhooks.length})</TabsTrigger>
           <TabsTrigger value="audit">审计与诊断</TabsTrigger>
         </TabsList>
+
+        <TabsContent value="instances">
+          <InstanceSettingsPanel />
+        </TabsContent>
 
         <TabsContent value="general" className="flex flex-col gap-4">
           <Card>
