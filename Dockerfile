@@ -43,6 +43,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     UV_CACHE_DIR=/root/.cache/uv uv sync --frozen --no-dev --no-install-workspace
 
 # Layer 2: workspace packages, built-in plugins, and prebuilt web console
+COPY LICENSE ./
 COPY packages/ ./packages/
 COPY src/ ./src/
 COPY plugins/ ./plugins/
