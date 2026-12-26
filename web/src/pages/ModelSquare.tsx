@@ -10,6 +10,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/u
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { ModelIcon } from '@/components/models/ModelIcon'
 import { apiFetch } from '@/lib/api'
+import { copyText } from '@/lib/clipboard'
 import { formatCompact } from '@/lib/format'
 import type { ModelItem } from '@/types'
 
@@ -163,9 +164,10 @@ export function ModelSquarePage() {
                   variant="outline"
                   size="sm"
                   className="w-full"
-                  onClick={() => {
-                    void navigator.clipboard.writeText(m.id)
-                    toast.success(`已复制模型 ID: ${m.id}`)
+                  onClick={async () => {
+                    const ok = await copyText(m.id)
+                    if (ok) toast.success(`已复制模型 ID: ${m.id}`)
+                    else toast.error('复制失败，请手动复制')
                   }}
                 >
                   <CopyIcon data-icon="inline-start" />

@@ -46,6 +46,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { useAuth } from '@/context/auth'
 import { apiFetch } from '@/lib/api'
+import { copyText } from '@/lib/clipboard'
 import { formatDateTime, formatUsd } from '@/lib/format'
 import { useTransitionNavigate } from '@/lib/view-transition'
 import type { TokenDTO, TokenOptionsDTO } from '@/types'
@@ -422,8 +423,14 @@ export function TokensPage() {
     setBusyRevealId(id)
     try {
       const res = await apiFetch<{ key: string }>(`/api/tokens/${id}/reveal`)
-      await navigator.clipboard.writeText(res.key)
-      toast.success('完整密钥已复制到剪贴板')
+      const ok = await copyText(res.key)
+      if (ok) {
+        toast.success('完整密钥已复制到剪贴板')
+      } else {
+        setRevealedKey({ title: 'API 密钥明文', key: res.key })
+        setSheetOpen(true)
+        toast.info('浏览器限制了异步自动复制，已展示完整密钥供手动复制')
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '获取密钥失败')
     } finally {
@@ -793,9 +800,10 @@ export function TokensPage() {
                   <div className="pt-1">
                     <Button
                       size="sm"
-                      onClick={() => {
-                        void navigator.clipboard.writeText(revealedKey.key)
-                        toast.success('已复制完整密钥')
+                      onClick={async () => {
+                        const ok = await copyText(revealedKey.key)
+                        if (ok) toast.success('已复制完整密钥')
+                        else toast.error('自动复制失败，请手动选中上方密钥复制')
                       }}
                     >
                       <CopyIcon data-icon="inline-start" />

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { CheckCircle2Icon, CopyIcon, ExternalLinkIcon } from 'lucide-react'
+import { CheckCircle2Icon, CheckIcon, CopyIcon, ExternalLinkIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   Sheet,
@@ -18,6 +18,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Spinner } from '@/components/ui/spinner'
 import { apiFetch } from '@/lib/api'
+import { copyText } from '@/lib/clipboard'
 import type { AuthFlowSpec, PluginDTO } from '@/types'
 
 interface SessionPayload {
@@ -55,7 +56,9 @@ export function PluginAuthWizard({
   const [callbackUrl, setCallbackUrl] = useState('')
   const [busy, setBusy] = useState(false)
   const [pollMsg, setPollMsg] = useState('')
+  const [copiedUrl, setCopiedUrl] = useState(false)
   const pollTimer = useRef<number | null>(null)
+  const copiedTimer = useRef<number | null>(null)
 
   useEffect(() => {
     if (open) {
@@ -69,9 +72,11 @@ export function PluginAuthWizard({
       setSession(null)
       setCallbackUrl('')
       setPollMsg('')
+      setCopiedUrl(false)
     }
     return () => {
       if (pollTimer.current) window.clearInterval(pollTimer.current)
+      if (copiedTimer.current) window.clearTimeout(copiedTimer.current)
     }
   }, [open, defaultPluginId])
 
@@ -80,6 +85,7 @@ export function PluginAuthWizard({
       setRegion(activeFlow.regions?.[0] || 'default')
       setSession(null)
       setPollMsg('')
+      setCopiedUrl(false)
       if (pollTimer.current) window.clearInterval(pollTimer.current)
     }
   }, [flowId, pluginId])
@@ -220,7 +226,13 @@ export function PluginAuthWizard({
                       <FieldLabel>区域</FieldLabel>
                       <Combobox
                         value={region}
-                        onValueChange={setRegion}
+                        onValueChange={(nextRegion) => {
+                          setRegion(nextRegion)
+                          setSession(null)
+                          setPollMsg('')
+                          setCopiedUrl(false)
+                          if (pollTimer.current) window.clearInterval(pollTimer.current)
+                        }}
                         searchable={false}
                         options={flow.regions.map((r) => ({
                           value: r,
@@ -251,6 +263,21 @@ export function PluginAuthWizard({
 
                   {session?.auth_url && (
                     <div className="flex flex-col gap-3 rounded-lg border p-3">
+                      <Field>
+                        <FieldLabel htmlFor="auth-flow-url">授权链接</FieldLabel>
+                        <Textarea
+                          id="auth-flow-url"
+                          readOnly
+                          rows={3}
+                          value={session.auth_url}
+                          className="min-h-0 resize-none font-mono text-xs break-all select-all"
+                          onFocus={(e) => e.currentTarget.select()}
+                          onClick={(e) => e.currentTarget.select()}
+                        />
+                        <FieldDescription>
+                          点击链接框可全选手动复制，或点击下方按钮直接打开/复制授权链接。
+                        </FieldDescription>
+                      </Field>
                       <div className="flex flex-wrap items-center gap-2">
                         <Button
                           type="button"
@@ -264,13 +291,24 @@ export function PluginAuthWizard({
                           type="button"
                           size="sm"
                           variant="outline"
-                          onClick={() => {
-                            void navigator.clipboard.writeText(session.auth_url!)
-                            toast.success('授权链接已复制')
+                          onClick={async () => {
+                            const ok = await copyText(session.auth_url!)
+                            if (ok) {
+                              setCopiedUrl(true)
+                              if (copiedTimer.current) window.clearTimeout(copiedTimer.current)
+                              copiedTimer.current = window.setTimeout(() => setCopiedUrl(false), 2000)
+                              toast.success('授权链接已复制')
+                            } else {
+                              toast.error('自动复制失败，请从上方授权链接框手动复制')
+                            }
                           }}
                         >
-                          <CopyIcon data-icon="inline-start" />
-                          复制链接
+                          {copiedUrl ? (
+                            <CheckIcon data-icon="inline-start" />
+                          ) : (
+                            <CopyIcon data-icon="inline-start" />
+                          )}
+                          {copiedUrl ? '已复制' : '复制链接'}
                         </Button>
                       </div>
                       {pollMsg && (

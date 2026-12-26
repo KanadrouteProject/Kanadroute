@@ -29,6 +29,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useInstances } from '@/context/instances'
 import { apiFetch } from '@/lib/api'
+import { copyText } from '@/lib/clipboard'
 import { formatDateTime } from '@/lib/format'
 import type { InstanceApiKeyDTO, RemoteInstanceDTO } from '@/types'
 
@@ -417,10 +418,11 @@ export function InstanceSettingsPanel() {
             <div className="rounded-lg border bg-muted/40 p-3 font-mono text-sm break-all">{revealedSecret}</div>
             <Button
               variant="outline"
-              onClick={() => {
+              onClick={async () => {
                 if (!revealedSecret) return
-                void navigator.clipboard.writeText(revealedSecret)
-                toast.success('已复制到剪贴板')
+                const ok = await copyText(revealedSecret)
+                if (ok) toast.success('已复制到剪贴板')
+                else toast.error('自动复制失败，请手动选中上方密钥复制')
               }}
             >
               <KeyRoundIcon data-icon="inline-start" />
