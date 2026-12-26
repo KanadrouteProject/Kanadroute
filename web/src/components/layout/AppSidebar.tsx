@@ -13,6 +13,7 @@ import {
   ScrollTextIcon,
   ServerIcon,
   SparklesIcon,
+  TrophyIcon,
   UsersIcon,
   WalletIcon,
 } from 'lucide-react'
@@ -59,6 +60,7 @@ const WORKSPACE_ITEMS = [
   { to: '/', label: '概览仪表盘', icon: LayoutDashboardIcon, end: true },
   { to: '/playground', label: '聊天测试', icon: BotIcon },
   { to: '/models', label: '模型广场', icon: SparklesIcon },
+  { to: '/leaderboard', label: '使用排行榜', icon: TrophyIcon },
   { to: '/tokens', label: 'API 令牌', icon: KeyRoundIcon },
   { to: '/logs', label: '消费日志', icon: ScrollTextIcon },
   { to: '/billing', label: '钱包充值', icon: WalletIcon },

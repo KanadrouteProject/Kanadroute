@@ -39,6 +39,7 @@ const ROUTE_TITLES: Record<string, string> = {
   '/': '概览仪表盘',
   '/playground': '聊天测试',
   '/models': '模型广场',
+  '/leaderboard': '使用排行榜',
   '/tokens': 'API 令牌',
   '/logs': '消费日志',
   '/billing': '钱包充值',
@@ -140,6 +141,7 @@ export function TopBar() {
                 <CommandItem onSelect={() => go('/')}>概览仪表盘</CommandItem>
                 <CommandItem onSelect={() => go('/playground')}>聊天测试 (Playground)</CommandItem>
                 <CommandItem onSelect={() => go('/models')}>模型广场</CommandItem>
+                <CommandItem onSelect={() => go('/leaderboard')}>使用排行榜</CommandItem>
                 <CommandItem onSelect={() => go('/tokens')}>API 令牌</CommandItem>
                 <CommandItem onSelect={() => go('/logs')}>消费与插件日志</CommandItem>
                 <CommandItem onSelect={() => go('/billing')}>钱包充值</CommandItem>

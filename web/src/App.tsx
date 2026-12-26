@@ -16,6 +16,7 @@ import { LoginPage } from '@/pages/Login'
 import { DashboardPage } from '@/pages/Dashboard'
 import { PlaygroundPage } from '@/pages/Playground'
 import { ModelSquarePage } from '@/pages/ModelSquare'
+import { ModelLeaderboardPage } from '@/pages/ModelLeaderboard'
 import { TokensPage } from '@/pages/Tokens'
 import { LogsPage } from '@/pages/Logs'
 import { BillingPage } from '@/pages/Billing'
@@ -93,6 +94,7 @@ function AuthenticatedMain({ isAdmin, pathname }: { isAdmin: boolean; pathname: 
           <Route path="/" element={<DashboardPage />} />
           <Route path="/playground" element={<PlaygroundPage />} />
           <Route path="/models" element={<ModelSquarePage />} />
+          <Route path="/leaderboard" element={<ModelLeaderboardPage />} />
           <Route path="/tokens" element={<TokensPage />} />
           <Route path="/logs" element={<LogsPage />} />
           <Route path="/billing" element={<BillingPage />} />

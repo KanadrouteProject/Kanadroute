@@ -49,6 +49,7 @@ import {
   CodeBlockHeader,
   CodeBlockTitle,
 } from '@/components/ui/code-block'
+import { ModelIcon } from '@/components/models/ModelIcon'
 import { apiFetch } from '@/lib/api'
 import { formatCompact, formatUsd } from '@/lib/format'
 import { useAuth } from '@/context/auth'
@@ -68,7 +69,14 @@ interface OverviewData {
     active_plugins: number
   }
   trend: Array<{ time: string; requests: number; tokens: number; cost_usd: number; errors: number }>
-  models: Array<{ model: string; requests: number; tokens: number; cost_micro: number; official_rmb: number }>
+  models: Array<{
+    model: string
+    requests: number
+    tokens: number
+    cost_micro: number
+    official_rmb: number
+    icon_url?: string | null
+  }>
 }
 
 const CHART_CONFIG = {
@@ -285,7 +293,12 @@ export function DashboardPage() {
                 <TableBody>
                   {data.models.slice(0, 6).map((m) => (
                     <TableRow key={m.model}>
-                      <TableCell className="max-w-36 truncate font-mono text-xs">{m.model}</TableCell>
+                      <TableCell>
+                        <div className="flex min-w-0 items-center gap-2">
+                          <ModelIcon model={m.model} iconUrl={m.icon_url} size="sm" />
+                          <span className="max-w-36 truncate font-mono text-xs">{m.model}</span>
+                        </div>
+                      </TableCell>
                       <TableCell className="text-right tabular-nums">{m.requests}</TableCell>
                       <TableCell className="text-right tabular-nums text-muted-foreground">
                         {formatCompact(m.tokens)}

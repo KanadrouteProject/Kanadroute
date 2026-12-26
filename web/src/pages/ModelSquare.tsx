@@ -8,6 +8,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/in
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { ModelIcon } from '@/components/models/ModelIcon'
 import { apiFetch } from '@/lib/api'
 import { formatCompact } from '@/lib/format'
 import type { ModelItem } from '@/types'
@@ -128,9 +129,12 @@ export function ModelSquarePage() {
             <Card key={`${m.plugin_id}:${m.id}`} className="flex flex-col">
               <CardHeader className="pb-2">
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <CardTitle className="truncate text-base">{m.display_name || m.id}</CardTitle>
-                    <CardDescription className="truncate font-mono text-xs">{m.id}</CardDescription>
+                  <div className="flex min-w-0 items-start gap-2">
+                    <ModelIcon model={m.id} iconUrl={m.icon_url} />
+                    <div className="min-w-0">
+                      <CardTitle className="truncate text-base">{m.display_name || m.id}</CardTitle>
+                      <CardDescription className="truncate font-mono text-xs">{m.id}</CardDescription>
+                    </div>
                   </div>
                   <Badge variant="outline">{m.plugin_id}</Badge>
                 </div>

@@ -386,6 +386,8 @@ export interface ModelItem {
   description: string
   credit_multiplier?: number | null
   price_factor?: number | null
+  icon_key?: string | null
+  icon_url?: string | null
 }
 
 export interface RequestLogDTO {

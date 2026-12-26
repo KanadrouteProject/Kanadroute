@@ -1,17 +1,34 @@
-"""Model Square, ModelRoute aggregation CRUD, and ModelFallbackChain CRUD."""
+"""Model Square, usage leaderboard, model icons, and routing CRUD."""
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from typing import Any
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 
-from ..db.models import ModelFallbackChain, ModelRoute, User, UserGroup
+from ..db.models import ModelFallbackChain, ModelRoute, RequestLog, User, UserGroup
+from ..kernel.model_icons import get_or_fetch_icon, resolve_icon_key
 from ..security.rbac import require_admin, require_user
 
 router = APIRouter(prefix="/api", tags=["models"])
+
+_LEADERBOARD_SORTS = {
+    "requests": "requests",
+    "tokens": "total_tokens",
+    "credits": "credits",
+    "cache": "cached_tokens",
+}
+
+
+def _icon_fields(model_id: str) -> dict[str, Any]:
+    key = resolve_icon_key(model_id)
+    url = f"/api/models/icon?model={quote(model_id, safe='')}&v=color" if key else None
+    return {"icon_key": key, "icon_url": url}
 
 
 class ModelRouteBody(BaseModel):
@@ -106,6 +123,7 @@ async def model_square(request: Request, refresh: bool = False, user: User = Dep
                 "description": m.get("description", ""),
                 "credit_multiplier": m.get("credit_multiplier") or m.get("price_factor"),
                 "price_factor": m.get("price_factor"),
+                **_icon_fields(r.public_model_id),
             }
         )
 
@@ -133,6 +151,7 @@ async def model_square(request: Request, refresh: bool = False, user: User = Dep
                 "description": m.get("description", ""),
                 "credit_multiplier": m.get("credit_multiplier") or m.get("price_factor"),
                 "price_factor": m.get("price_factor"),
+                **_icon_fields(mid),
             }
         )
     items.sort(key=lambda x: x["id"])
@@ -141,6 +160,125 @@ async def model_square(request: Request, refresh: bool = False, user: User = Dep
         "group_multiplier": multiplier,
         "sync": await kernel.get_model_sync_status(),
     }
+
+
+@router.get("/models/leaderboard")
+async def model_leaderboard(
+    request: Request,
+    hours: int = Query(default=168, ge=0, le=24 * 365),
+    sort: str = Query(default="requests"),
+    limit: int = Query(default=50, ge=1, le=200),
+    user: User = Depends(require_user),
+):
+    """Aggregate request logs into a model usage leaderboard."""
+    kernel = request.app.state.kernel
+    sort_key = _LEADERBOARD_SORTS.get(sort, "requests")
+    is_admin = user.role in ("admin", "root")
+    model_col = func.coalesce(func.nullif(RequestLog.public_model, ""), RequestLog.upstream_model)
+
+    filters = []
+    if hours > 0:
+        since = datetime.now(timezone.utc) - timedelta(hours=hours)
+        filters.append(RequestLog.created_at >= since)
+    if not is_admin:
+        filters.append(RequestLog.user_id == user.id)
+
+    requests_col = func.count(RequestLog.id)
+    prompt_col = func.coalesce(func.sum(RequestLog.prompt_tokens), 0)
+    completion_col = func.coalesce(func.sum(RequestLog.completion_tokens), 0)
+    cached_col = func.coalesce(func.sum(RequestLog.cached_tokens), 0)
+    cache_write_col = func.coalesce(func.sum(RequestLog.cache_creation_tokens), 0)
+    credits_col = func.coalesce(func.sum(RequestLog.upstream_credits), 0.0)
+    tokens_col = prompt_col + completion_col
+
+    stmt = select(
+        model_col.label("model"),
+        func.max(RequestLog.plugin_id).label("plugin_id"),
+        requests_col.label("requests"),
+        prompt_col.label("prompt_tokens"),
+        completion_col.label("completion_tokens"),
+        tokens_col.label("total_tokens"),
+        cached_col.label("cached_tokens"),
+        cache_write_col.label("cache_creation_tokens"),
+        credits_col.label("credits"),
+        func.coalesce(func.sum(RequestLog.cost_micro), 0).label("cost_micro"),
+        func.sum(case((RequestLog.status_code < 400, 1), else_=0)).label("successes"),
+    ).group_by(model_col)
+    if filters:
+        stmt = stmt.where(*filters)
+
+    async with kernel.db.session() as session:
+        rows = (await session.execute(stmt)).all()
+
+    items: list[dict[str, Any]] = []
+    totals = {
+        "requests": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0,
+        "cached_tokens": 0,
+        "cache_creation_tokens": 0,
+        "credits": 0.0,
+        "cost_micro": 0,
+    }
+    for row in rows:
+        model_id = str(row.model or "").strip()
+        if not model_id:
+            continue
+        item = {
+            "model": model_id,
+            "plugin_id": row.plugin_id,
+            "requests": int(row.requests or 0),
+            "successes": int(row.successes or 0),
+            "prompt_tokens": int(row.prompt_tokens or 0),
+            "completion_tokens": int(row.completion_tokens or 0),
+            "total_tokens": int(row.total_tokens or 0),
+            "cached_tokens": int(row.cached_tokens or 0),
+            "cache_creation_tokens": int(row.cache_creation_tokens or 0),
+            "credits": round(float(row.credits or 0.0), 6),
+            "cost_micro": int(row.cost_micro or 0),
+            **_icon_fields(model_id),
+        }
+        items.append(item)
+        totals["requests"] += item["requests"]
+        totals["prompt_tokens"] += item["prompt_tokens"]
+        totals["completion_tokens"] += item["completion_tokens"]
+        totals["total_tokens"] += item["total_tokens"]
+        totals["cached_tokens"] += item["cached_tokens"]
+        totals["cache_creation_tokens"] += item["cache_creation_tokens"]
+        totals["credits"] = round(totals["credits"] + item["credits"], 6)
+        totals["cost_micro"] += item["cost_micro"]
+
+    items.sort(key=lambda x: (x[sort_key], x["requests"], x["total_tokens"]), reverse=True)
+    ranked = []
+    for idx, item in enumerate(items[:limit], start=1):
+        ranked.append({"rank": idx, **item})
+
+    return {
+        "hours": hours,
+        "sort": sort if sort in _LEADERBOARD_SORTS else "requests",
+        "totals": totals,
+        "items": ranked,
+    }
+
+
+@router.get("/models/icon")
+async def model_icon(
+    request: Request,
+    model: str = Query(min_length=1, max_length=200),
+    theme: str = Query(default="light"),
+    _: User = Depends(require_user),
+):
+    kernel = request.app.state.kernel
+    fetched = await get_or_fetch_icon(kernel.settings.resolved_data_dir(), model, theme=theme)
+    if fetched is None:
+        raise HTTPException(status_code=404, detail="No remote icon for this model")
+    body, media_type = fetched
+    return Response(
+        content=body,
+        media_type=media_type,
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
 
 
 @router.get("/admin/models/catalog")
@@ -185,6 +323,7 @@ async def admin_model_catalog(
                 "credit_multiplier": m.credit_multiplier,
                 "price_factor": m.price_factor,
                 "source": "live",
+                **_icon_fields(m.id),
             }
 
     for r in routes:
@@ -209,6 +348,7 @@ async def admin_model_catalog(
             "credit_multiplier": None,
             "price_factor": None,
             "source": "route",
+            **_icon_fields(r.public_model_id),
         }
 
     models_list = sorted(items.values(), key=lambda x: (x["plugin_id"], x["id"]))

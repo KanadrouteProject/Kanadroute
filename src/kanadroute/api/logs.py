@@ -5,11 +5,13 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import desc, func, select
 
 from ..db.models import PluginRecord, RequestLog, User
+from ..kernel.model_icons import resolve_icon_key
 from ..security.rbac import require_user
 
 router = APIRouter(prefix="/api", tags=["logs-stats"])
@@ -73,7 +75,15 @@ async def dashboard_overview(
 
     # Per-model breakdown
     by_model: dict[str, dict[str, Any]] = defaultdict(
-        lambda: {"model": "", "requests": 0, "tokens": 0, "cost_micro": 0, "official_rmb": 0.0}
+        lambda: {
+            "model": "",
+            "requests": 0,
+            "tokens": 0,
+            "cost_micro": 0,
+            "official_rmb": 0.0,
+            "cached_tokens": 0,
+            "credits": 0.0,
+        }
     )
     for r in rows:
         m = by_model[r.public_model or r.upstream_model]
@@ -82,6 +92,8 @@ async def dashboard_overview(
         m["tokens"] += r.prompt_tokens + r.completion_tokens
         m["cost_micro"] += r.cost_micro
         m["official_rmb"] = round(m["official_rmb"] + r.official_cost_rmb, 4)
+        m["cached_tokens"] = int(m.get("cached_tokens") or 0) + int(r.cached_tokens or 0)
+        m["credits"] = round(float(m.get("credits") or 0.0) + float(r.upstream_credits or 0.0), 6)
 
     return {
         "kpis": {
@@ -102,7 +114,18 @@ async def dashboard_overview(
             "active_plugins": active_plugins,
         },
         "trend": [buckets[k] for k in sorted(buckets.keys())],
-        "models": sorted(by_model.values(), key=lambda x: x["requests"], reverse=True)[:10],
+        "models": [
+            {
+                **item,
+                "icon_key": resolve_icon_key(item["model"]),
+                "icon_url": (
+                    f"/api/models/icon?model={quote(item['model'], safe='')}&v=color"
+                    if resolve_icon_key(item["model"])
+                    else None
+                ),
+            }
+            for item in sorted(by_model.values(), key=lambda x: x["requests"], reverse=True)[:10]
+        ],
         "concurrency": kernel.concurrency.snapshot() if is_admin else None,
     }
 
