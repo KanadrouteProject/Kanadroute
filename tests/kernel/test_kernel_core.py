@@ -254,3 +254,229 @@ async def test_pool_cas_reauth_and_free_whitelist(tmp_path: Path) -> None:
         wb = kernel.registry.get("workbuddy").instance
         cands = await kernel.pool.pick_candidates(wb, model_id="hy3", region="cn", is_free_model=True)
         assert cands == []
+
+
+async def test_scheduler_plugin_jobs_have_next_run_time_and_execute() -> None:
+    """Plugin jobs with run_on_startup=False must get a real next_run_time (not paused with None)."""
+    import asyncio
+
+    from kanadroute.kernel.scheduler import KernelScheduler
+    from kanadroute_sdk import ScheduledJobSpec
+
+    sched = KernelScheduler()
+    sched.start()
+    try:
+        ran = asyncio.Event()
+        calls: list[str] = []
+
+        async def runner(jid: str) -> dict[str, int]:
+            calls.append(jid)
+            if jid == "tick":
+                ran.set()
+            return {"ok": 1}
+
+        specs = [
+            ScheduledJobSpec(
+                id="checkin",
+                label="Daily Checkin",
+                trigger="cron",
+                cron="0 9,21 * * *",
+                timezone="Asia/Shanghai",
+                enabled=True,
+                run_on_startup=False,
+                handler_name="run_scheduled_job",
+            ),
+            ScheduledJobSpec(
+                id="tick",
+                label="Fast Tick",
+                trigger="interval",
+                interval_seconds=5,
+                enabled=True,
+                run_on_startup=False,
+                handler_name="run_scheduled_job",
+            ),
+        ]
+        sched.register_plugin_jobs("demo", specs, runner)
+
+        jobs = {j["id"]: j for j in sched.list_jobs("demo")}
+        assert jobs["checkin"]["next_run_at"] is not None
+        assert jobs["checkin"]["next_run_at"].endswith("+08:00")
+        assert jobs["tick"]["next_run_at"] is not None
+
+        # Verify interval job actually fires automatically without run_on_startup=True
+        await asyncio.wait_for(ran.wait(), timeout=7.0)
+        assert "tick" in calls
+        await asyncio.sleep(0.05)
+
+        first_last_run = next(j["last_run_at"] for j in sched.list_jobs("demo") if j["id"] == "tick")
+        assert first_last_run is not None
+
+        # Re-registering preserves last_run_at and keeps next_run_at populated
+        sched.register_plugin_jobs("demo", specs, runner)
+        jobs_after = {j["id"]: j for j in sched.list_jobs("demo")}
+        assert jobs_after["tick"]["last_run_at"] == first_last_run
+        assert jobs_after["checkin"]["next_run_at"] is not None
+    finally:
+        await sched.stop()
+
+
+async def test_workbuddy_free_whitelist_429_failover_and_cooldowns(tmp_path: Path) -> None:
+    """Verify HARD_CREDIT exemption, SOFT_RATE respect, bare/prefixed MODEL_RATE(6004) matching, and gateway failover."""
+    from kanadroute.kernel.account_store import StoredAccount
+    from kanadroute_sdk import StreamEvent, StreamEventKind, UsageData
+
+    app = create_app(_make_settings(tmp_path))
+    async with app.router.lifespan_context(app):
+        kernel = app.state.kernel
+        wb = kernel.registry.get("workbuddy").instance
+
+        acc1 = await kernel.account_store.save(
+            StoredAccount(
+                plugin_id="workbuddy",
+                region="cn",
+                alias="wb-1",
+                external_uid="u-wb-1",
+                secrets={"access_token": "t1", "domain": "copilot.tencent.com"},
+            )
+        )
+        acc2 = await kernel.account_store.save(
+            StoredAccount(
+                plugin_id="workbuddy",
+                region="cn",
+                alias="wb-2",
+                external_uid="u-wb-2",
+                secrets={"access_token": "t2", "domain": "copilot.tencent.com"},
+            )
+        )
+
+        # 1. HARD_CREDIT is exempted by free_models whitelist, blocked for paid models
+        await kernel.pool.apply_error(
+            acc1.to_context(),
+            UpstreamError(
+                UpstreamErrorKind.HARD_CREDIT,
+                "no credit",
+                http_status=402,
+                cooldown_until=time.time() + 3600,
+            ),
+            model_id="deepseek-v4.1-flash",
+        )
+        paid_cands = await kernel.pool.pick_candidates(
+            wb, model_id="cn:glm-5.4", region="cn", is_free_model=False
+        )
+        assert [c.id for c in paid_cands] == [acc2.id]
+        free_cands = await kernel.pool.pick_candidates(
+            wb, model_id="cn:deepseek-v4.1-flash", region="cn", is_free_model=True
+        )
+        assert {c.id for c in free_cands} == {acc1.id, acc2.id}
+
+        # Clear hard credit and test SOFT_RATE (429) on free model
+        kernel.pool.clear_credit_cooldown(acc1.id)
+        await kernel.pool.apply_error(
+            acc1.to_context(),
+            UpstreamError(UpstreamErrorKind.SOFT_RATE, "429 limit", http_status=429, retry_after=120.0),
+            model_id="deepseek-v4.1-flash",
+        )
+        # Healthy acc2 must be chosen ahead of soft-cooled acc1 even for a free model
+        cands_after_429 = await kernel.pool.pick_candidates(
+            wb, model_id="cn:deepseek-v4.1-flash", region="cn", is_free_model=True
+        )
+        assert [c.id for c in cands_after_429] == [acc2.id]
+
+        # When both are soft-cooled, fallback orders by earliest expiry
+        await kernel.pool.apply_error(
+            acc2.to_context(),
+            UpstreamError(UpstreamErrorKind.SOFT_RATE, "429 limit", http_status=429, retry_after=30.0),
+            model_id="deepseek-v4.1-flash",
+        )
+        fallback_cands = await kernel.pool.pick_candidates(
+            wb, model_id="cn:deepseek-v4.1-flash", region="cn", is_free_model=True
+        )
+        assert [c.id for c in fallback_cands] == [acc2.id, acc1.id]
+
+        # 2. MODEL_RATE (6004) with bare model_id matches prefixed cn:<model>, not global:<model> or other model
+        kernel.pool.runtime_for(acc1.id).soft_rate_until = 0.0
+        kernel.pool.runtime_for(acc2.id).soft_rate_until = 0.0
+        await kernel.pool.apply_error(
+            acc1.to_context(),
+            UpstreamError(
+                UpstreamErrorKind.MODEL_RATE,
+                '{"code":6004}',
+                http_status=429,
+                upstream_code="6004",
+                cooldown_until=time.time() + 1800,
+                model_id="deepseek-v4.1-flash",
+            ),
+        )
+        rt1 = kernel.pool.runtime_for(acc1.id)
+        assert rt1.is_model_rate_limited("cn:deepseek-v4.1-flash", time.time()) is True
+        assert rt1.is_model_rate_limited("deepseek-v4.1-flash", time.time()) is True
+        assert rt1.is_model_rate_limited("cn:hy4.1-flash", time.time()) is False
+
+        # Prefixed entry does NOT collide across regions
+        rt1.model_rate_until.clear()
+        rt1.model_rate_until["cn:deepseek-v4.1-flash"] = time.time() + 1800
+        assert rt1.is_model_rate_limited("cn:deepseek-v4.1-flash", time.time()) is True
+        assert rt1.is_model_rate_limited("global:deepseek-v4.1-flash", time.time()) is False
+        rt1.model_rate_until.clear()
+
+        # 3. End-to-end gateway failover & subsequent routing skips cooled acc1
+        calls: list[str] = []
+        fail_first_id: dict[str, bool] = {"armed": True}
+        first_failed_acc: list[str] = []
+
+        async def fake_stream(account, prepared):  # noqa: ARG001
+            calls.append(account.id)
+            if fail_first_id["armed"]:
+                fail_first_id["armed"] = False
+                first_failed_acc.append(account.id)
+                raise UpstreamError(
+                    UpstreamErrorKind.SOFT_RATE,
+                    "rate limited",
+                    http_status=429,
+                    retry_after=120.0,
+                )
+            yield StreamEvent(kind=StreamEventKind.DELTA, content=f"ok:{account.id}")
+            yield StreamEvent(
+                kind=StreamEventKind.FINISH,
+                finish_reason="stop",
+                usage=UsageData(prompt_tokens=1, completion_tokens=1, total_tokens=2),
+            )
+            yield StreamEvent(kind=StreamEventKind.DONE)
+
+        wb.stream_chat = fake_stream
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            await client.post("/api/auth/login", json={"username": "root", "password": "StrongPassword123!"})
+            await client.post(
+                "/api/admin/routes",
+                json={
+                    "public_model_id": "cn:deepseek-v4.1-flash",
+                    "plugin_id": "workbuddy",
+                    "upstream_model_id": "cn:deepseek-v4.1-flash",
+                    "region": "cn",
+                    "is_free_model": True,
+                },
+            )
+            tok = (await client.post("/api/tokens", json={"name": "wb-429-key"})).json()["key"]
+            headers = {"Authorization": f"Bearer {tok}"}
+
+            r1 = await client.post(
+                "/v1/chat/completions",
+                headers=headers,
+                json={"model": "cn:deepseek-v4.1-flash", "messages": [{"role": "user", "content": "hi"}]},
+            )
+            assert r1.status_code == 200, r1.text
+            assert len(calls) == 2
+            failed_id = first_failed_acc[0]
+            other_id = acc2.id if failed_id == acc1.id else acc1.id
+            assert calls == [failed_id, other_id]
+
+            # Next request goes straight to healthy other_id without hitting failed_id
+            calls.clear()
+            r2 = await client.post(
+                "/v1/chat/completions",
+                headers=headers,
+                json={"model": "cn:deepseek-v4.1-flash", "messages": [{"role": "user", "content": "hi2"}]},
+            )
+            assert r2.status_code == 200, r2.text
+            assert calls == [other_id]

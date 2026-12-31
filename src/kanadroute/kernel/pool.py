@@ -25,6 +25,11 @@ from .sticky import fnv1a_32
 _SCALE = 1_000_000
 
 
+def _bare_model_id(model_id: str) -> str:
+    low = (model_id or "").strip().lower()
+    return low.split(":", 1)[-1].split("/", 1)[-1]
+
+
 def cooldown_until_next_4am() -> float:
     """Return epoch timestamp of the next local 04:00."""
     now = datetime.now()
@@ -59,11 +64,26 @@ class AccountRuntime:
         return self.breaker_until > now
 
     def is_model_rate_limited(self, model_id: str, now: float) -> bool:
-        until = self.model_rate_until.get(model_id, 0.0)
-        if until <= now and model_id in self.model_rate_until:
-            self.model_rate_until.pop(model_id, None)
+        req_low = (model_id or "").strip().lower()
+        if not req_low:
             return False
-        return until > now
+        req_bare = _bare_model_id(req_low)
+        req_has_prefix = ":" in req_low or "/" in req_low
+        expired: list[str] = []
+        limited = False
+        for key, until in self.model_rate_until.items():
+            if until <= now:
+                expired.append(key)
+                continue
+            k_low = (key or "").strip().lower()
+            if k_low == req_low:
+                limited = True
+            elif not req_has_prefix or (":" not in k_low and "/" not in k_low):
+                if _bare_model_id(k_low) == req_bare:
+                    limited = True
+        for key in expired:
+            self.model_rate_until.pop(key, None)
+        return limited
 
     def is_auto_cooled(self, now: float) -> bool:
         return self.hard_credit_until > now or self.soft_rate_until > now
@@ -250,6 +270,7 @@ class AccountPool:
                 rt.breaker_fails = 0
                 rt.soft_rate_until = 0.0
                 rt.hard_credit_until = 0.0
+                rt.model_rate_until.clear()
                 rt.last_error = None
 
     async def update_state(self, account_id: str, patch: dict[str, Any]) -> None:
@@ -382,10 +403,13 @@ class AccountPool:
             if rt.credits == 0.0 and isinstance(ctx.state.get("credits_remaining"), (int, float)):
                 rt.credits = float(ctx.state["credits_remaining"])
 
-            if rt.is_auto_cooled(now) and not exempt_free:
-                # Track soft-rate cooled accounts for earliest-expiry fallback
-                if rt.hard_credit_until <= now:
-                    soft_cooled.append((rt.soft_rate_until, ctx))
+            # Free-model whitelist exempts quota/credit exhaustion (HARD_CREDIT),
+            # while still respecting 429 rate-limit backoff (SOFT_RATE) so healthy
+            # accounts are tried first before falling back to earliest-expiry soft_cooled.
+            if rt.hard_credit_until > now and not exempt_free:
+                continue
+            if rt.soft_rate_until > now:
+                soft_cooled.append((rt.soft_rate_until, ctx))
                 continue
 
             available.append(ctx)
@@ -518,7 +542,7 @@ class AccountPool:
             return
 
         if err.kind == UpstreamErrorKind.MODEL_RATE:
-            target_model = err.model_id or model_id or ""
+            target_model = (err.model_id or model_id or "").strip()
             if target_model:
                 rt.model_rate_until[target_model] = err.cooldown_until or (now + (err.retry_after or 60.0))
             return

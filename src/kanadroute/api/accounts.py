@@ -181,6 +181,7 @@ async def _upsert_account_bundle(
     runtime.breaker_fails = 0
     runtime.hard_credit_until = 0.0
     runtime.soft_rate_until = 0.0
+    runtime.model_rate_until.clear()
     runtime.last_error = None
     await kernel.concurrency.notify()
     try:
@@ -355,6 +356,7 @@ async def set_manual_status(
             rt.breaker_fails = 0
             rt.soft_rate_until = 0.0
             rt.hard_credit_until = 0.0
+            rt.model_rate_until.clear()
 
     acc, _ = await kernel.account_store.mutate(account_id, _apply)
     if acc is None:

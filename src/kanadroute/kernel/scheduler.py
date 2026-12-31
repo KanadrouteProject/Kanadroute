@@ -53,12 +53,15 @@ class KernelScheduler:
         runner,
     ) -> None:
         """Replace all scheduled jobs belonging to `plugin_id`."""
+        prefix = f"{plugin_id}:"
+        prev_jobs = {k: dict(v) for k, v in self._jobs.items() if k.startswith(prefix)}
         self.remove_plugin_jobs(plugin_id)
         if not self._started or self._scheduler is None:
             return
 
         for spec in specs:
             full_id = f"{plugin_id}:{spec.id}"
+            prev = prev_jobs.get(full_id, {})
             meta: dict[str, Any] = {
                 "full_id": full_id,
                 "plugin_id": plugin_id,
@@ -69,9 +72,9 @@ class KernelScheduler:
                 "interval_seconds": spec.interval_seconds,
                 "timezone": spec.timezone,
                 "enabled": spec.enabled,
-                "last_run_at": None,
-                "last_error": None,
-                "last_result": None,
+                "last_run_at": prev.get("last_run_at"),
+                "last_error": prev.get("last_error"),
+                "last_result": prev.get("last_result"),
             }
             self._jobs[full_id] = meta
             if not spec.enabled:
@@ -130,14 +133,22 @@ class KernelScheduler:
                             detail={"job_id": jid, "error": str(exc)},
                         )
 
-            self._scheduler.add_job(
-                _exec,
-                trigger=trigger,
-                id=full_id,
-                replace_existing=True,
-                max_instances=1,
-                coalesce=True,
-                next_run_time=datetime.now(timezone.utc) if spec.run_on_startup else None,
+            add_kwargs: dict[str, Any] = {
+                "trigger": trigger,
+                "id": full_id,
+                "replace_existing": True,
+                "max_instances": 1,
+                "coalesce": True,
+                "misfire_grace_time": 300,
+            }
+            if spec.run_on_startup:
+                add_kwargs["next_run_time"] = datetime.now(timezone.utc)
+            job = self._scheduler.add_job(_exec, **add_kwargs)
+            logger.info(
+                "Scheduled plugin job %s (trigger=%s, next_run_time=%s)",
+                full_id,
+                trigger,
+                job.next_run_time.isoformat() if job.next_run_time else None,
             )
 
     def remove_plugin_jobs(self, plugin_id: str) -> None:
@@ -210,6 +221,7 @@ class KernelScheduler:
             "replace_existing": True,
             "max_instances": 1,
             "coalesce": True,
+            "misfire_grace_time": 300,
         }
         if run_on_startup:
             add_kwargs["next_run_time"] = datetime.now(timezone.utc)

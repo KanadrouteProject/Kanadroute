@@ -55,23 +55,38 @@ def responses_to_canonical(
                 args = item.get("arguments") or item.get("input") or "{}"
                 if not isinstance(args, str):
                     args = json.dumps(args, ensure_ascii=False)
-                messages.append(
-                    {
-                        "role": "assistant",
-                        "content": "",
-                        "tool_calls": [
-                            {
-                                "id": call_id,
-                                "type": "function",
-                                "function": {"name": str(item.get("name", "")), "arguments": args},
-                            }
-                        ],
-                    }
-                )
+                tc = {
+                    "id": call_id,
+                    "type": "function",
+                    "function": {"name": str(item.get("name", "")), "arguments": args},
+                }
+                if messages and messages[-1].get("role") == "assistant":
+                    messages[-1].setdefault("tool_calls", []).append(tc)
+                else:
+                    messages.append(
+                        {
+                            "role": "assistant",
+                            "content": "",
+                            "tool_calls": [tc],
+                        }
+                    )
             elif itype == "function_call_output" or itype == "custom_tool_call_output":
-                out = item.get("output", "")
-                if not isinstance(out, str):
-                    out = json.dumps(out, ensure_ascii=False)
+                raw_out = item.get("output")
+                if raw_out is None:
+                    out = ""
+                elif isinstance(raw_out, str):
+                    out = raw_out
+                elif isinstance(raw_out, list):
+                    text_parts = [
+                        str(p.get("text", ""))
+                        for p in raw_out
+                        if isinstance(p, dict)
+                        and p.get("type") in ("input_text", "output_text", "text")
+                        and p.get("text") is not None
+                    ]
+                    out = "\n".join(text_parts) if text_parts else json.dumps(raw_out, ensure_ascii=False)
+                else:
+                    out = json.dumps(raw_out, ensure_ascii=False)
                 messages.append(
                     {
                         "role": "tool",
@@ -183,6 +198,7 @@ class ResponsesStreamConverter:
         self._text = ""
         self._reasoning = ""
         self._tool_calls: dict[int, dict[str, Any]] = {}
+        self._last_tool_slot: int | None = None
         self._usage: UsageData | None = None
         self._finish_reason = "stop"
         self._output_items: list[dict[str, Any]] = []
@@ -316,19 +332,47 @@ class ResponsesStreamConverter:
 
         if ev.tool_calls:
             for tc in ev.tool_calls:
-                idx = int(tc.get("index", 0))
+                raw_id = str(tc.get("id") or "").strip()
+                raw_index = tc.get("index")
+                if raw_index is not None:
+                    idx = int(raw_index)
+                    existing = self._tool_calls.get(idx)
+                    if (
+                        existing is not None
+                        and raw_id
+                        and existing["from_upstream_id"]
+                        and existing["call_id"] != raw_id
+                    ):
+                        idx = max(self._tool_calls.keys()) + 1
+                elif raw_id:
+                    matched = next(
+                        (k for k, v in self._tool_calls.items() if v["call_id"] == raw_id),
+                        None,
+                    )
+                    idx = (
+                        matched
+                        if matched is not None
+                        else ((max(self._tool_calls.keys()) + 1) if self._tool_calls else 0)
+                    )
+                else:
+                    idx = self._last_tool_slot if self._last_tool_slot is not None else 0
+
                 slot = self._tool_calls.setdefault(
                     idx,
                     {
                         "item_id": f"fc_{uuid.uuid4().hex[:16]}",
-                        "call_id": tc.get("id") or f"call_{uuid.uuid4().hex[:12]}",
+                        "call_id": raw_id or f"call_{uuid.uuid4().hex[:12]}",
+                        "from_upstream_id": bool(raw_id),
                         "name": "",
                         "arguments": "",
+                        "pending_args": [],
                         "opened": False,
                     },
                 )
-                if tc.get("id"):
-                    slot["call_id"] = tc["id"]
+                self._last_tool_slot = idx
+                if raw_id and not slot["from_upstream_id"]:
+                    slot["call_id"] = raw_id
+                    slot["from_upstream_id"] = True
                 fn = tc.get("function") or {}
                 if fn.get("name"):
                     slot["name"] += fn["name"]
@@ -352,20 +396,39 @@ class ResponsesStreamConverter:
                             },
                         )
                     )
-                if fn.get("arguments"):
-                    slot["arguments"] += fn["arguments"]
-                    out.append(
-                        _sse(
-                            "response.function_call_arguments.delta",
-                            {
-                                "type": "response.function_call_arguments.delta",
-                                "sequence_number": self._next_seq(),
-                                "item_id": slot["item_id"],
-                                "output_index": idx + 2,
-                                "delta": fn["arguments"],
-                            },
+                    if slot["pending_args"]:
+                        buffered = "".join(slot["pending_args"])
+                        slot["pending_args"].clear()
+                        out.append(
+                            _sse(
+                                "response.function_call_arguments.delta",
+                                {
+                                    "type": "response.function_call_arguments.delta",
+                                    "sequence_number": self._next_seq(),
+                                    "item_id": slot["item_id"],
+                                    "output_index": idx + 2,
+                                    "delta": buffered,
+                                },
+                            )
                         )
-                    )
+                if fn.get("arguments"):
+                    chunk_args = str(fn["arguments"])
+                    slot["arguments"] += chunk_args
+                    if slot["opened"]:
+                        out.append(
+                            _sse(
+                                "response.function_call_arguments.delta",
+                                {
+                                    "type": "response.function_call_arguments.delta",
+                                    "sequence_number": self._next_seq(),
+                                    "item_id": slot["item_id"],
+                                    "output_index": idx + 2,
+                                    "delta": chunk_args,
+                                },
+                            )
+                        )
+                    else:
+                        slot["pending_args"].append(chunk_args)
 
         return out
 
@@ -439,6 +502,41 @@ class ResponsesStreamConverter:
             )
         for idx in sorted(self._tool_calls.keys()):
             slot = self._tool_calls[idx]
+            if not slot["opened"]:
+                slot["opened"] = True
+                out.append(
+                    _sse(
+                        "response.output_item.added",
+                        {
+                            "type": "response.output_item.added",
+                            "sequence_number": self._next_seq(),
+                            "output_index": idx + 2,
+                            "item": {
+                                "id": slot["item_id"],
+                                "type": "function_call",
+                                "call_id": slot["call_id"],
+                                "name": slot["name"],
+                                "arguments": "",
+                                "status": "in_progress",
+                            },
+                        },
+                    )
+                )
+                if slot["pending_args"]:
+                    buffered = "".join(slot["pending_args"])
+                    slot["pending_args"].clear()
+                    out.append(
+                        _sse(
+                            "response.function_call_arguments.delta",
+                            {
+                                "type": "response.function_call_arguments.delta",
+                                "sequence_number": self._next_seq(),
+                                "item_id": slot["item_id"],
+                                "output_index": idx + 2,
+                                "delta": buffered,
+                            },
+                        )
+                    )
             item = {
                 "id": slot["item_id"],
                 "type": "function_call",
