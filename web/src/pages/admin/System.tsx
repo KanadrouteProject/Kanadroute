@@ -21,6 +21,7 @@ import {
 } from '@/components/ui/sheet'
 import { CodeBlock, CodeBlockContent } from '@/components/ui/code-block'
 import { useAuth } from '@/context/auth'
+import { useHashTab } from '@/hooks/use-hash-tab'
 import { apiFetch } from '@/lib/api'
 import { formatDateTime } from '@/lib/format'
 import { WallpaperSettingsSheet } from '@/components/layout/WallpaperSettingsSheet'
@@ -47,6 +48,10 @@ interface AuditDTO {
 export function AdminSystemPage() {
   const { user } = useAuth()
   const isRoot = user?.role === 'root'
+  const [activeTab, setActiveTab] = useHashTab(
+    ['general', 'wallpaper', 'alerts', 'audit'] as const,
+    'general',
+  )
   const [settings, setSettings] = useState<Record<string, unknown>>({})
   const [runtime, setRuntime] = useState<Record<string, unknown>>({})
   const [webhooks, setWebhooks] = useState<WebhookDTO[]>([])
@@ -133,7 +138,7 @@ export function AdminSystemPage() {
         <p className="text-sm text-muted-foreground">站点安全策略、Webhook 告警通道与运行诊断审计日志</p>
       </div>
 
-      <Tabs defaultValue="general" className="flex flex-col gap-4">
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="flex flex-col gap-4">
         <TabsList>
           <TabsTrigger value="general">站点与安全</TabsTrigger>
           <TabsTrigger value="wallpaper">登录壁纸</TabsTrigger>

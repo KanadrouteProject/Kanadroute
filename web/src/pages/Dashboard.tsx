@@ -140,7 +140,7 @@ export function DashboardPage() {
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Card className="kr-interactive-card">
+        <Card className="app-interactive-card">
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">请求总量</CardTitle>
             <ActivityIcon className="text-muted-foreground" />
@@ -160,7 +160,7 @@ export function DashboardPage() {
           </CardContent>
         </Card>
 
-        <Card className="kr-interactive-card">
+        <Card className="app-interactive-card">
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">消耗额度 / 余额</CardTitle>
             <CoinsIcon className="text-muted-foreground" />
@@ -181,7 +181,7 @@ export function DashboardPage() {
           </CardContent>
         </Card>
 
-        <Card className="kr-interactive-card">
+        <Card className="app-interactive-card">
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">Token 与缓存命中</CardTitle>
             <GaugeIcon className="text-muted-foreground" />
@@ -202,7 +202,7 @@ export function DashboardPage() {
           </CardContent>
         </Card>
 
-        <Card className="kr-interactive-card">
+        <Card className="app-interactive-card">
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">
               {isAdmin ? '插件与账号池健康' : '平均生成速度'}

@@ -10,7 +10,10 @@ import { Combobox } from '@/components/ui/combobox'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { CodeBlock, CodeBlockContent, CodeBlockHeader, CodeBlockTitle } from '@/components/ui/code-block'
+import { LoadingOverlay } from '@/components/common/LoadingOverlay'
+import { SmoothHeightBox } from '@/components/layout/SmoothHeightBox'
 import { useAuth } from '@/context/auth'
+import { useHashTab } from '@/hooks/use-hash-tab'
 import { apiFetch } from '@/lib/api'
 import { formatDateTime, formatUsd } from '@/lib/format'
 import {
@@ -25,6 +28,10 @@ import type { PluginLogDTO, PluginLogSummaryDTO, RequestLogDTO } from '@/types'
 export function LogsPage() {
   const { user } = useAuth()
   const isAdmin = user?.role === 'admin' || user?.role === 'root'
+  const [activeTab, setActiveTab] = useHashTab(
+    isAdmin ? (['requests', 'plugins'] as const) : (['requests'] as const),
+    'requests',
+  )
 
   // Request logs state
   const [items, setItems] = useState<RequestLogDTO[]>([])
@@ -34,6 +41,7 @@ export function LogsPage() {
   const [status, setStatus] = useState('all')
   const [reqPlugin, setReqPlugin] = useState('all')
   const [model, setModel] = useState('')
+  const [reqLoading, setReqLoading] = useState(false)
   const [selected, setSelected] = useState<RequestLogDTO | null>(null)
 
   // Plugin behavior logs state
@@ -45,34 +53,45 @@ export function LogsPage() {
   const [plAction, setPlAction] = useState('all')
   const [plLevel, setPlLevel] = useState('all')
   const [plSearch, setPlSearch] = useState('')
+  const [plLoading, setPlLoading] = useState(false)
   const [selectedPlLog, setSelectedPlLog] = useState<PluginLogDTO | null>(null)
 
   const loadReqLogs = async (p = page) => {
-    const q = new URLSearchParams({ page: String(p), page_size: '30' })
-    if (protocol !== 'all') q.set('protocol', protocol)
-    if (status !== 'all') q.set('status', status)
-    if (reqPlugin !== 'all') q.set('plugin_id', reqPlugin)
-    if (model.trim()) q.set('model', model.trim())
-    const res = await apiFetch<{ total: number; items: RequestLogDTO[] }>(`/api/logs?${q.toString()}`)
-    setItems(res.items)
-    setTotal(res.total)
+    setReqLoading(true)
+    try {
+      const q = new URLSearchParams({ page: String(p), page_size: '30' })
+      if (protocol !== 'all') q.set('protocol', protocol)
+      if (status !== 'all') q.set('status', status)
+      if (reqPlugin !== 'all') q.set('plugin_id', reqPlugin)
+      if (model.trim()) q.set('model', model.trim())
+      const res = await apiFetch<{ total: number; items: RequestLogDTO[] }>(`/api/logs?${q.toString()}`)
+      setItems(res.items)
+      setTotal(res.total)
+    } finally {
+      setReqLoading(false)
+    }
   }
 
   const loadPluginLogs = async (p = plPage) => {
     if (!isAdmin) return
-    const q = new URLSearchParams({ page: String(p), page_size: '30' })
-    if (plPlugin !== 'all') q.set('plugin_id', plPlugin)
-    if (plAction !== 'all') q.set('action', plAction)
-    if (plLevel !== 'all') q.set('level', plLevel)
-    if (plSearch.trim()) q.set('search', plSearch.trim())
-    const res = await apiFetch<{
-      total: number
-      plugins: PluginLogSummaryDTO[]
-      items: PluginLogDTO[]
-    }>(`/api/plugins/logs?${q.toString()}`)
-    setPlItems(res.items)
-    setPlTotal(res.total)
-    setPlSummary(res.plugins)
+    setPlLoading(true)
+    try {
+      const q = new URLSearchParams({ page: String(p), page_size: '30' })
+      if (plPlugin !== 'all') q.set('plugin_id', plPlugin)
+      if (plAction !== 'all') q.set('action', plAction)
+      if (plLevel !== 'all') q.set('level', plLevel)
+      if (plSearch.trim()) q.set('search', plSearch.trim())
+      const res = await apiFetch<{
+        total: number
+        plugins: PluginLogSummaryDTO[]
+        items: PluginLogDTO[]
+      }>(`/api/plugins/logs?${q.toString()}`)
+      setPlItems(res.items)
+      setPlTotal(res.total)
+      setPlSummary(res.plugins)
+    } finally {
+      setPlLoading(false)
+    }
   }
 
   useEffect(() => {
@@ -149,59 +168,63 @@ export function LogsPage() {
           <CardTitle className="text-base">请求明细</CardTitle>
         </CardHeader>
         <CardContent>
-          {items.length === 0 ? (
-            <Empty>
-              <EmptyHeader>
-                <EmptyTitle>暂无消费日志记录</EmptyTitle>
-              </EmptyHeader>
-            </Empty>
-          ) : (
-            <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>时间</TableHead>
-                    <TableHead>插件 / 模型</TableHead>
-                    <TableHead>协议</TableHead>
-                    <TableHead className="text-right">首字 / 总耗时</TableHead>
-                    <TableHead className="text-right">Tokens (读/写缓存)</TableHead>
-                    <TableHead className="text-right">费用</TableHead>
-                    <TableHead className="text-right">状态</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {items.map((r) => (
-                    <TableRow key={r.id} className="cursor-pointer" onClick={() => setSelected(r)}>
-                      <TableCell className="text-xs text-muted-foreground tabular-nums">
-                        {formatDateTime(r.created_at)}
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex items-center gap-2">
-                          <Badge variant="outline">{r.plugin_id || '—'}</Badge>
-                          <span className="max-w-48 truncate font-mono text-xs">{r.public_model}</span>
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-xs">{r.protocol}</TableCell>
-                      <TableCell className="text-right text-xs tabular-nums">
-                        {r.ttft_ms != null ? `${r.ttft_ms}ms` : '—'} / {r.total_ms}ms
-                      </TableCell>
-                      <TableCell className="text-right text-xs tabular-nums">
-                        {r.prompt_tokens + r.completion_tokens}
-                        {r.cached_tokens > 0 && <span className="text-muted-foreground"> (读 {r.cached_tokens})</span>}
-                        {(r.cache_creation_tokens ?? 0) > 0 && (
-                          <span className="text-muted-foreground"> (写 {r.cache_creation_tokens})</span>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-right text-xs tabular-nums">{formatUsd(r.cost_micro)}</TableCell>
-                      <TableCell className="text-right">
-                        <Badge variant={r.status_code < 400 ? 'secondary' : 'destructive'}>{r.status_code}</Badge>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          )}
+          <SmoothHeightBox clipPadding={false}>
+            <LoadingOverlay loading={reqLoading} hasData={items.length > 0}>
+              {items.length === 0 ? (
+                <Empty>
+                  <EmptyHeader>
+                    <EmptyTitle>暂无消费日志记录</EmptyTitle>
+                  </EmptyHeader>
+                </Empty>
+              ) : (
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>时间</TableHead>
+                        <TableHead>插件 / 模型</TableHead>
+                        <TableHead>协议</TableHead>
+                        <TableHead className="text-right">首字 / 总耗时</TableHead>
+                        <TableHead className="text-right">Tokens (读/写缓存)</TableHead>
+                        <TableHead className="text-right">费用</TableHead>
+                        <TableHead className="text-right">状态</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {items.map((r) => (
+                        <TableRow key={r.id} className="cursor-pointer" onClick={() => setSelected(r)}>
+                          <TableCell className="text-xs text-muted-foreground tabular-nums">
+                            {formatDateTime(r.created_at)}
+                          </TableCell>
+                          <TableCell>
+                            <div className="flex items-center gap-2">
+                              <Badge variant="outline">{r.plugin_id || '—'}</Badge>
+                              <span className="max-w-48 truncate font-mono text-xs">{r.public_model}</span>
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-xs">{r.protocol}</TableCell>
+                          <TableCell className="text-right text-xs tabular-nums">
+                            {r.ttft_ms != null ? `${r.ttft_ms}ms` : '—'} / {r.total_ms}ms
+                          </TableCell>
+                          <TableCell className="text-right text-xs tabular-nums">
+                            {r.prompt_tokens + r.completion_tokens}
+                            {r.cached_tokens > 0 && <span className="text-muted-foreground"> (读 {r.cached_tokens})</span>}
+                            {(r.cache_creation_tokens ?? 0) > 0 && (
+                              <span className="text-muted-foreground"> (写 {r.cache_creation_tokens})</span>
+                            )}
+                          </TableCell>
+                          <TableCell className="text-right text-xs tabular-nums">{formatUsd(r.cost_micro)}</TableCell>
+                          <TableCell className="text-right">
+                            <Badge variant={r.status_code < 400 ? 'secondary' : 'destructive'}>{r.status_code}</Badge>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+            </LoadingOverlay>
+          </SmoothHeightBox>
           <div className="mt-4 flex items-center justify-between text-xs text-muted-foreground">
             <span className="tabular-nums">第 {page} 页 · 共 {total} 条</span>
             <div className="flex gap-2">
@@ -226,7 +249,7 @@ export function LogsPage() {
       </div>
 
       {isAdmin ? (
-        <Tabs defaultValue="requests" className="flex flex-col gap-4">
+        <Tabs value={activeTab} onValueChange={setActiveTab} className="flex flex-col gap-4">
           <TabsList>
             <TabsTrigger value="requests">消费请求日志 ({total})</TabsTrigger>
             <TabsTrigger value="plugins">插件行为日志 ({allPluginCount})</TabsTrigger>
@@ -322,57 +345,61 @@ export function LogsPage() {
                 </CardTitle>
               </CardHeader>
               <CardContent>
-                {plItems.length === 0 ? (
-                  <Empty>
-                    <EmptyHeader>
-                      <EmptyTitle>暂无匹配的插件行为日志</EmptyTitle>
-                    </EmptyHeader>
-                  </Empty>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <Table>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead>时间</TableHead>
-                          <TableHead>插件</TableHead>
-                          <TableHead>行为</TableHead>
-                          <TableHead>级别</TableHead>
-                          <TableHead>消息</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {plItems.map((log) => {
-                          const lv = pluginLevelBadge(log.level)
-                          return (
-                            <TableRow
-                              key={log.id}
-                              className="cursor-pointer"
-                              onClick={() => setSelectedPlLog(log)}
-                            >
-                              <TableCell className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
-                                {formatDateTime(log.created_at)}
-                              </TableCell>
-                              <TableCell>
-                                <Badge variant="outline" className="font-mono text-xs">
-                                  {log.plugin_id}
-                                </Badge>
-                              </TableCell>
-                              <TableCell className="whitespace-nowrap">
-                                <Badge variant="secondary">{pluginActionLabel(log.action)}</Badge>
-                              </TableCell>
-                              <TableCell>
-                                <Badge variant={lv.variant}>{lv.label}</Badge>
-                              </TableCell>
-                              <TableCell className="max-w-md truncate text-xs">
-                                {log.message}
-                              </TableCell>
+                <SmoothHeightBox clipPadding={false}>
+                  <LoadingOverlay loading={plLoading} hasData={plItems.length > 0}>
+                    {plItems.length === 0 ? (
+                      <Empty>
+                        <EmptyHeader>
+                          <EmptyTitle>暂无匹配的插件行为日志</EmptyTitle>
+                        </EmptyHeader>
+                      </Empty>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <Table>
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead>时间</TableHead>
+                              <TableHead>插件</TableHead>
+                              <TableHead>行为</TableHead>
+                              <TableHead>级别</TableHead>
+                              <TableHead>消息</TableHead>
                             </TableRow>
-                          )
-                        })}
-                      </TableBody>
-                    </Table>
-                  </div>
-                )}
+                          </TableHeader>
+                          <TableBody>
+                            {plItems.map((log) => {
+                              const lv = pluginLevelBadge(log.level)
+                              return (
+                                <TableRow
+                                  key={log.id}
+                                  className="cursor-pointer"
+                                  onClick={() => setSelectedPlLog(log)}
+                                >
+                                  <TableCell className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
+                                    {formatDateTime(log.created_at)}
+                                  </TableCell>
+                                  <TableCell>
+                                    <Badge variant="outline" className="font-mono text-xs">
+                                      {log.plugin_id}
+                                    </Badge>
+                                  </TableCell>
+                                  <TableCell className="whitespace-nowrap">
+                                    <Badge variant="secondary">{pluginActionLabel(log.action)}</Badge>
+                                  </TableCell>
+                                  <TableCell>
+                                    <Badge variant={lv.variant}>{lv.label}</Badge>
+                                  </TableCell>
+                                  <TableCell className="max-w-md truncate text-xs">
+                                    {log.message}
+                                  </TableCell>
+                                </TableRow>
+                              )
+                            })}
+                          </TableBody>
+                        </Table>
+                      </div>
+                    )}
+                  </LoadingOverlay>
+                </SmoothHeightBox>
                 <div className="mt-4 flex items-center justify-between text-xs text-muted-foreground">
                   <span className="tabular-nums">第 {plPage} 页 · 共 {plTotal} 条</span>
                   <div className="flex gap-2">

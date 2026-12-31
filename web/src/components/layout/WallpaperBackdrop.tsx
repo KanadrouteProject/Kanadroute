@@ -21,14 +21,14 @@ export const DEFAULT_AUTH_WALLPAPERS: AuthWallpapersConfig = {
   rotation_enabled: true,
   interval_seconds: 8,
   order: 'sequential',
-  blur_strength: 24,
+  blur_strength: 6,
 }
 
 const LTR_BLUR_LAYERS = [
-  { factor: 0.18, mask: 'linear-gradient(to right, transparent 10%, black 38%)' },
-  { factor: 0.42, mask: 'linear-gradient(to right, transparent 28%, black 58%)' },
-  { factor: 0.72, mask: 'linear-gradient(to right, transparent 46%, black 76%)' },
-  { factor: 1.0, mask: 'linear-gradient(to right, transparent 62%, black 92%)' },
+  { factor: 0.18, mask: 'linear-gradient(to right, transparent 28%, black 52%)' },
+  { factor: 0.44, mask: 'linear-gradient(to right, transparent 42%, black 66%)' },
+  { factor: 0.74, mask: 'linear-gradient(to right, transparent 56%, black 80%)' },
+  { factor: 1.0, mask: 'linear-gradient(to right, transparent 70%, black 94%)' },
 ] as const
 
 const RADIAL_BLUR_LAYERS = [
@@ -42,7 +42,7 @@ interface WallpaperBackdropProps {
   config?: AuthWallpapersConfig | null
   interactive?: boolean
   activeIndexOverride?: number
-  blurMode?: 'responsive' | 'ltr' | 'radial'
+  blurMode?: 'ltr' | 'none' | 'responsive' | 'radial'
   className?: string
 }
 
@@ -86,7 +86,7 @@ export function WallpaperBackdrop({
   config,
   interactive = false,
   activeIndexOverride,
-  blurMode = 'responsive',
+  blurMode = 'ltr',
   className,
 }: WallpaperBackdropProps) {
   const items = useMemo(
@@ -96,7 +96,7 @@ export function WallpaperBackdrop({
   const rotationEnabled = config?.rotation_enabled ?? true
   const intervalSeconds = Math.max(3, Math.min(300, config?.interval_seconds ?? 8))
   const order = config?.order ?? 'sequential'
-  const blurStrength = Math.max(0, Math.min(48, config?.blur_strength ?? 24))
+  const blurStrength = Math.max(0, Math.min(48, config?.blur_strength ?? 6))
 
   const [internalIndex, setInternalIndex] = useState(0)
   const [paused, setPaused] = useState(false)
@@ -122,6 +122,9 @@ export function WallpaperBackdrop({
     if (reduceMotion) return
 
     const timer = window.setInterval(() => {
+      if (document.documentElement.classList.contains('app-theme-transition')) {
+        return
+      }
       setInternalIndex((prev) => {
         if (order === 'random' && items.length > 1) {
           let next = Math.floor(Math.random() * items.length)
@@ -146,20 +149,18 @@ export function WallpaperBackdrop({
   }
 
   return (
-    <div className={cn('relative overflow-hidden bg-muted', className)}>
-      {/* Cross-fading wallpaper layers with inline CSS filter:blur + mask-image progressive blur */}
+    <div className={cn('relative overflow-hidden bg-stage', className)}>
       {items.map((item, idx) => {
         const isActive = idx === activeIndex
         const src = failedIds[item.id] ? DEFAULT_WALLPAPER_ITEM.url : item.url
         return (
           <div
-            key={`${item.id}-${item.url}`}
+            key={`${item.id}-${idx}`}
             className={cn(
               'pointer-events-none absolute inset-0 overflow-hidden transition-[opacity,transform] duration-1000 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-opacity',
               isActive ? 'scale-[1.06] opacity-100' : 'scale-[1.09] opacity-0',
             )}
           >
-            {/* Sharp base wallpaper */}
             <img
               src={src}
               alt={item.label || '认证页壁纸'}
@@ -174,8 +175,8 @@ export function WallpaperBackdrop({
               className="pointer-events-none absolute inset-0 size-full object-cover object-center"
             />
 
-            {/* Progressive Gaussian blur stacks (inline styles bypass LightningCSS stripping) */}
             {blurStrength > 0 &&
+              blurMode !== 'none' &&
               (blurMode === 'responsive' ? (
                 <>
                   <div className="pointer-events-none absolute inset-0 hidden lg:block">
@@ -192,9 +193,11 @@ export function WallpaperBackdrop({
         )
       })}
 
-      {/* Minimal rotation controls only when multiple wallpapers exist */}
       {interactive && items.length > 1 && (
-        <div className="absolute bottom-5 left-5 z-20 flex items-center gap-1 rounded-full border border-border/60 bg-background/65 px-1.5 py-1 shadow-sm backdrop-blur-md">
+        <div
+          data-wallpaper-controls=""
+          className="absolute bottom-5 left-5 z-20 flex items-center gap-1 rounded-full border border-border/60 bg-background/65 px-1.5 py-1 shadow-sm backdrop-blur-md"
+        >
           <Button
             type="button"
             variant="ghost"

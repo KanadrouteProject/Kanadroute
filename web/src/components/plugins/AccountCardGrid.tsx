@@ -278,7 +278,7 @@ export function AccountCard({
       <Card
         size="sm"
         className={cn(
-          'kr-interactive-card h-full min-w-0 overflow-hidden',
+          'app-interactive-card h-full min-w-0 overflow-hidden',
           selected && 'bg-accent/20 ring-2 ring-primary/60',
         )}
       >

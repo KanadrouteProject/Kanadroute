@@ -381,7 +381,7 @@ export function AdminPluginsPage() {
               const busy = busyActions[p.id] ?? null
               const isToggling = busy === 'toggle-enable' || busy === 'toggle-disable'
               return (
-                <Card key={p.id} className="kr-interactive-card flex flex-col">
+                <Card key={p.id} className="app-interactive-card flex flex-col">
                   <CardHeader className="pb-2">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">

@@ -435,10 +435,10 @@ export function WallpaperSettingsSheet({
                     step={1}
                     value={[config.blur_strength]}
                     onValueChange={(vals) =>
-                      setConfig((prev) => ({ ...prev, blur_strength: vals[0] ?? 24 }))
+                      setConfig((prev) => ({ ...prev, blur_strength: vals[0] ?? 6 }))
                     }
                   />
-                  <FieldDescription>设为 0 关闭模糊，仅保留右侧柔和融色过渡。</FieldDescription>
+                  <FieldDescription>设为 0 关闭模糊，仅保留右侧柔和融色过渡（手机端认证页使用纯色背景）。</FieldDescription>
                 </Field>
               </FieldGroup>
             </>

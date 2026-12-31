@@ -1,14 +1,15 @@
-import { useState } from 'react'
-import { ActivityIcon, EyeIcon, EyeOffIcon } from 'lucide-react'
-import { toast } from 'sonner'
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react'
+import { Link, Navigate, useLocation } from 'react-router-dom'
+import { EyeIcon, EyeOffIcon } from 'lucide-react'
+import { toast } from 'sonner'
+import { Button } from '@/components/ui/button'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import {
@@ -18,59 +19,227 @@ import {
   InputGroupInput,
 } from '@/components/ui/input-group'
 import { Progress } from '@/components/ui/progress'
-import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { AuthStage } from '@/components/layout/AuthStage'
+import { SmoothHeightBox } from '@/components/layout/SmoothHeightBox'
 import { useAuth } from '@/context/auth'
 import { apiFetch } from '@/lib/api'
+import { evaluatePasswordStrength } from '@/lib/password'
+import { cn } from '@/lib/utils'
 import { useTransitionNavigate } from '@/lib/view-transition'
 import type { UserDTO } from '@/types'
 
-function evaluatePasswordStrength(pwd: string): { value: number; label: string } {
-  if (!pwd) return { value: 0, label: '请输入至少 6 位密码' }
-  let score = 0
-  if (pwd.length >= 6) score += 25
-  if (pwd.length >= 10) score += 25
-  if (/[A-Z]/.test(pwd) && /[a-z]/.test(pwd)) score += 20
-  if (/\d/.test(pwd)) score += 15
-  if (/[^A-Za-z0-9]/.test(pwd)) score += 15
-  const clamped = Math.min(100, score)
-  if (clamped < 45) return { value: clamped, label: '强度偏弱，建议混合大小写与数字' }
-  if (clamped < 75) return { value: clamped, label: '强度良好' }
-  return { value: clamped, label: '强度很高' }
+type PanelId = 'login' | 'register'
+type SweepDir = 'left' | 'right'
+
+const SWEEP_CLASSES: Record<SweepDir, { exitClass: string; enterClass: string }> = {
+  left: {
+    exitClass: 'app-auth-field-exit-left',
+    enterClass: 'app-auth-field-enter-from-right',
+  },
+  right: {
+    exitClass: 'app-auth-field-exit-right',
+    enterClass: 'app-auth-field-enter-from-left',
+  },
 }
+
+const EXIT_CLEANUP_MS = 580
+
+function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false
+  }
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
+function SweepRow({
+  index,
+  dirClass,
+  className,
+  children,
+}: {
+  index: number
+  dirClass: string
+  className?: string
+  children: ReactNode
+}) {
+  return (
+    <div
+      style={{ '--field-idx': index } as CSSProperties}
+      className={cn(dirClass, className)}
+    >
+      {children}
+    </div>
+  )
+}
+
+interface TransitionState {
+  activePanel: PanelId
+  exitingPanel: PanelId | null
+  direction: SweepDir
+  transitionId: number
+}
+
+function AuthKineticHeading({
+  transition,
+  siteName,
+}: {
+  transition: TransitionState
+  siteName: string
+}) {
+  const { activePanel, exitingPanel, transitionId } = transition
+  const loginPrefix = '登录到'
+  const registerPrefix = '注册'
+  const isRegister = activePanel === 'register'
+  const prefixExiting = exitingPanel !== null && exitingPanel !== activePanel
+
+  const activePrefixRef = useRef<HTMLSpanElement | null>(null)
+  const [prefixWidth, setPrefixWidth] = useState<number | undefined>(undefined)
+
+  useLayoutEffect(() => {
+    const el = activePrefixRef.current
+    if (el) {
+      setPrefixWidth(el.offsetWidth)
+    }
+  }, [activePanel])
+
+  return (
+    <h1 className="grid min-h-8 overflow-hidden text-center text-2xl font-semibold tracking-tight">
+      <span className="col-start-1 row-start-1 flex flex-wrap items-baseline justify-center gap-x-1.5">
+        <span
+          style={{ width: prefixWidth !== undefined ? `${prefixWidth}px` : undefined }}
+          className="inline-grid overflow-hidden align-bottom transition-[width] duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+        >
+          {prefixExiting && (
+            <span
+              key={`prefix-exit-${transitionId}`}
+              aria-hidden="true"
+              style={{ '--field-idx': 0 } as CSSProperties}
+              className={cn(
+                'pointer-events-none col-start-1 row-start-1 w-max whitespace-nowrap select-none',
+                exitingPanel === 'login'
+                  ? 'app-auth-field-exit-up'
+                  : 'app-auth-field-exit-down',
+              )}
+            >
+              {exitingPanel === 'login' ? loginPrefix : registerPrefix}
+            </span>
+          )}
+          <span
+            key={`prefix-enter-${transitionId}`}
+            ref={activePrefixRef}
+            style={{ '--field-idx': 0 } as CSSProperties}
+            className={cn(
+              'col-start-1 row-start-1 w-max whitespace-nowrap',
+              prefixExiting &&
+                (isRegister
+                  ? 'app-auth-field-enter-from-bottom'
+                  : 'app-auth-field-enter-from-top'),
+            )}
+          >
+            {isRegister ? registerPrefix : loginPrefix}
+          </span>
+        </span>
+        <span className="whitespace-nowrap">{siteName}</span>
+      </span>
+    </h1>
+  )
+}
+
+const INPUT_CLASS =
+  'h-11 rounded-full px-4 text-base md:h-9 md:rounded-lg md:px-3 md:text-sm'
+const INPUT_GROUP_CLASS = 'h-11 rounded-full md:h-9 md:rounded-lg'
+const ACTION_BTN_CLASS =
+  'h-11 w-full rounded-full text-sm font-medium md:h-9 md:rounded-lg'
 
 export function LoginPage() {
   const { bootstrap, setUser, refresh } = useAuth()
+  const location = useLocation()
   const transitionNavigate = useTransitionNavigate()
-  const [mode, setMode] = useState<'login' | 'register'>('login')
+
+  const mode: PanelId = location.pathname === '/register' ? 'register' : 'login'
+  const allowRegistration = Boolean(bootstrap?.allow_registration)
+  const siteName = bootstrap?.site_name || 'Kanadroute'
+
   const [username, setUsername] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [busy, setBusy] = useState(false)
 
-  const siteName = bootstrap?.site_name || 'Kanadroute'
-  const subtitle = bootstrap?.site_subtitle || '统一微内核 2OAPI 网关'
+  const [transition, setTransition] = useState<TransitionState>({
+    activePanel: mode,
+    exitingPanel: null,
+    direction: 'left',
+    transitionId: 0,
+  })
+  const cleanupTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    setShowPassword(false)
+  }, [mode])
+
+  useEffect(() => {
+    if (mode === transition.activePanel) return
+
+    if (cleanupTimerRef.current !== null) {
+      window.clearTimeout(cleanupTimerRef.current)
+      cleanupTimerRef.current = null
+    }
+
+    const dir: SweepDir =
+      transition.activePanel === 'login' && mode === 'register' ? 'left' : 'right'
+
+    if (prefersReducedMotion()) {
+      setTransition((prev) => ({
+        activePanel: mode,
+        exitingPanel: null,
+        direction: dir,
+        transitionId: prev.transitionId + 1,
+      }))
+      return
+    }
+
+    setTransition((prev) => ({
+      activePanel: mode,
+      exitingPanel: prev.activePanel,
+      direction: dir,
+      transitionId: prev.transitionId + 1,
+    }))
+
+    cleanupTimerRef.current = window.setTimeout(() => {
+      cleanupTimerRef.current = null
+      setTransition((prev) =>
+        prev.exitingPanel === null ? prev : { ...prev, exitingPanel: null },
+      )
+    }, EXIT_CLEANUP_MS)
+  }, [mode, transition.activePanel])
+
+  useEffect(() => {
+    return () => {
+      if (cleanupTimerRef.current !== null) {
+        window.clearTimeout(cleanupTimerRef.current)
+      }
+    }
+  }, [])
+
+  if (mode === 'register' && !allowRegistration) {
+    return <Navigate to="/login" replace />
+  }
+
   const strength = evaluatePasswordStrength(password)
 
-  const submit = async (e: React.FormEvent) => {
+  const submitLogin = async (e: React.FormEvent) => {
     e.preventDefault()
     setBusy(true)
     try {
-      const endpoint = mode === 'login' ? '/api/auth/login' : '/api/auth/register'
-      const res = await apiFetch<{ user: UserDTO }>(endpoint, {
+      const res = await apiFetch<{ user: UserDTO }>('/api/auth/login', {
         method: 'POST',
-        body: JSON.stringify(
-          mode === 'login'
-            ? { username, password }
-            : { username, email: email || null, password },
-        ),
+        body: JSON.stringify({ username, password }),
       })
       setUser(res.user)
       await refresh()
-      toast.success(mode === 'login' ? '登录成功' : '注册成功')
+      toast.success('登录成功')
       transitionNavigate('/')
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '操作失败')
@@ -79,166 +248,275 @@ export function LoginPage() {
     }
   }
 
-  return (
-    <AuthStage wallpapers={bootstrap?.auth_wallpapers}>
-      <Card className="overflow-hidden border-border/70 bg-card/88 shadow-2xl backdrop-blur-xl">
-        <div className="kr-accent-bar h-0.5 w-full" aria-hidden="true" />
-        <CardHeader className="flex flex-col gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-sm">
-              <ActivityIcon />
-            </div>
-            <div className="flex min-w-0 flex-col">
-              <span className="truncate text-base leading-tight font-semibold tracking-tight">
-                {siteName}
-              </span>
-              <span className="truncate text-xs text-muted-foreground">{subtitle}</span>
-            </div>
-          </div>
-          <div className="flex flex-col gap-1">
-            <CardTitle className="text-xl tracking-tight">
-              {mode === 'login' ? '登录控制台' : '创建新账号'}
-            </CardTitle>
-            <CardDescription>
-              {mode === 'login'
-                ? '输入账号凭据以访问插件调度与配额控制台。'
-                : '注册后即可申请 API 令牌并调用统一模型接口。'}
-            </CardDescription>
-          </div>
-        </CardHeader>
-        <form onSubmit={submit}>
-          <CardContent className="flex flex-col gap-4">
-            <Tabs
-              value={mode}
-              onValueChange={(v) => {
-                setMode(v as 'login' | 'register')
-                setShowPassword(false)
-              }}
+  const submitRegister = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    try {
+      const res = await apiFetch<{ user: UserDTO }>('/api/auth/register', {
+        method: 'POST',
+        body: JSON.stringify({ username, email: email || null, password }),
+      })
+      setUser(res.user)
+      await refresh()
+      toast.success('注册成功')
+      transitionNavigate('/')
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '操作失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const renderPanel = (
+    panel: PanelId,
+    { role, dirClass }: { role: 'idle' | 'enter' | 'exit'; dirClass: string },
+  ) => {
+    const isExit = role === 'exit'
+    const idPrefix = isExit ? 'exit-' : ''
+    const noop = () => undefined
+    const preventSubmit = (e: React.FormEvent) => e.preventDefault()
+    const tabIdx = isExit ? -1 : 0
+
+    if (panel === 'login') {
+      return (
+        <div className="flex flex-col gap-5">
+          <form onSubmit={isExit ? preventSubmit : submitLogin} className="flex flex-col gap-5">
+            <FieldGroup className="gap-4">
+              <SweepRow index={0} dirClass={dirClass}>
+                <Field>
+                  <FieldLabel htmlFor={`${idPrefix}login-user`}>用户名</FieldLabel>
+                  <Input
+                    id={`${idPrefix}login-user`}
+                    name={isExit ? undefined : 'username'}
+                    autoComplete={isExit ? 'off' : 'username'}
+                    spellCheck={false}
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    enterKeyHint="next"
+                    placeholder="输入用户名"
+                    value={username}
+                    onChange={isExit ? noop : (e) => setUsername(e.target.value)}
+                    required={!isExit}
+                    disabled={isExit}
+                    tabIndex={tabIdx}
+                    className={INPUT_CLASS}
+                  />
+                </Field>
+              </SweepRow>
+
+              <SweepRow index={1} dirClass={dirClass}>
+                <Field>
+                  <FieldLabel htmlFor={`${idPrefix}login-pwd`}>密码</FieldLabel>
+                  <InputGroup className={INPUT_GROUP_CLASS}>
+                    <InputGroupInput
+                      id={`${idPrefix}login-pwd`}
+                      name={isExit ? undefined : 'password'}
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete={isExit ? 'off' : 'current-password'}
+                      enterKeyHint="done"
+                      placeholder="输入登录密码"
+                      value={password}
+                      onChange={isExit ? noop : (e) => setPassword(e.target.value)}
+                      required={!isExit}
+                      disabled={isExit}
+                      tabIndex={tabIdx}
+                      className="h-full px-4 text-base md:px-3 md:text-sm"
+                    />
+                    <InputGroupAddon align="inline-end" className="pr-1.5">
+                      <InputGroupButton
+                        aria-label={showPassword ? '隐藏密码' : '显示密码'}
+                        disabled={isExit}
+                        tabIndex={tabIdx}
+                        onClick={isExit ? noop : () => setShowPassword((prev) => !prev)}
+                      >
+                        {showPassword ? <EyeOffIcon /> : <EyeIcon />}
+                      </InputGroupButton>
+                    </InputGroupAddon>
+                  </InputGroup>
+                </Field>
+              </SweepRow>
+            </FieldGroup>
+
+            <SweepRow index={2} dirClass={dirClass}>
+              <Button
+                type="submit"
+                disabled={isExit || busy}
+                tabIndex={tabIdx}
+                className={ACTION_BTN_CLASS}
+              >
+                {!isExit && busy && <Spinner data-icon="inline-start" />}
+                登录控制台
+              </Button>
+            </SweepRow>
+          </form>
+
+          {allowRegistration && (
+            <SweepRow index={3} dirClass={dirClass}>
+              <p className="text-center text-sm text-muted-foreground">
+                还没有账号？{' '}
+                <Link
+                  to="/register"
+                  tabIndex={tabIdx}
+                  onClick={isExit ? (e) => e.preventDefault() : undefined}
+                  className="font-medium text-foreground underline underline-offset-4 hover:text-primary"
+                >
+                  注册新用户
+                </Link>
+              </p>
+            </SweepRow>
+          )}
+        </div>
+      )
+    }
+
+    return (
+      <div className="flex flex-col gap-5">
+        <form onSubmit={isExit ? preventSubmit : submitRegister} className="flex flex-col gap-5">
+          <FieldGroup className="gap-4">
+            <SweepRow index={0} dirClass={dirClass}>
+              <Field>
+                <FieldLabel htmlFor={`${idPrefix}reg-user`}>用户名</FieldLabel>
+                <Input
+                  id={`${idPrefix}reg-user`}
+                  name={isExit ? undefined : 'username'}
+                  autoComplete={isExit ? 'off' : 'username'}
+                  spellCheck={false}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  enterKeyHint="next"
+                  placeholder="至少 2 个字符"
+                  value={username}
+                  onChange={isExit ? noop : (e) => setUsername(e.target.value)}
+                  required={!isExit}
+                  minLength={2}
+                  disabled={isExit}
+                  tabIndex={tabIdx}
+                  className={INPUT_CLASS}
+                />
+              </Field>
+            </SweepRow>
+
+            <SweepRow index={1} dirClass={dirClass}>
+              <Field>
+                <FieldLabel htmlFor={`${idPrefix}reg-email`}>邮箱（可选）</FieldLabel>
+                <Input
+                  id={`${idPrefix}reg-email`}
+                  name={isExit ? undefined : 'email'}
+                  type="email"
+                  autoComplete={isExit ? 'off' : 'email'}
+                  spellCheck={false}
+                  enterKeyHint="next"
+                  placeholder="name@example.com"
+                  value={email}
+                  onChange={isExit ? noop : (e) => setEmail(e.target.value)}
+                  disabled={isExit}
+                  tabIndex={tabIdx}
+                  className={INPUT_CLASS}
+                />
+              </Field>
+            </SweepRow>
+
+            <SweepRow index={2} dirClass={dirClass}>
+              <Field>
+                <FieldLabel htmlFor={`${idPrefix}reg-pwd`}>密码</FieldLabel>
+                <InputGroup className={INPUT_GROUP_CLASS}>
+                  <InputGroupInput
+                    id={`${idPrefix}reg-pwd`}
+                    name={isExit ? undefined : 'new-password'}
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete={isExit ? 'off' : 'new-password'}
+                    enterKeyHint="done"
+                    placeholder="至少 6 位字符"
+                    value={password}
+                    onChange={isExit ? noop : (e) => setPassword(e.target.value)}
+                    required={!isExit}
+                    minLength={6}
+                    disabled={isExit}
+                    tabIndex={tabIdx}
+                    className="h-full px-4 text-base md:px-3 md:text-sm"
+                  />
+                  <InputGroupAddon align="inline-end" className="pr-1.5">
+                    <InputGroupButton
+                      aria-label={showPassword ? '隐藏密码' : '显示密码'}
+                      disabled={isExit}
+                      tabIndex={tabIdx}
+                      onClick={isExit ? noop : () => setShowPassword((prev) => !prev)}
+                    >
+                      {showPassword ? <EyeOffIcon /> : <EyeIcon />}
+                    </InputGroupButton>
+                  </InputGroupAddon>
+                </InputGroup>
+                <div className="flex flex-col gap-1.5 pt-1">
+                  <Progress value={strength.value} className="h-1.5" />
+                  <FieldDescription>{strength.label}</FieldDescription>
+                </div>
+              </Field>
+            </SweepRow>
+          </FieldGroup>
+
+          <SweepRow index={3} dirClass={dirClass}>
+            <Button
+              type="submit"
+              disabled={isExit || busy}
+              tabIndex={tabIdx}
+              className={ACTION_BTN_CLASS}
             >
-              {bootstrap?.allow_registration && (
-                <TabsList className="grid w-full grid-cols-2">
-                  <TabsTrigger value="login">账号登录</TabsTrigger>
-                  <TabsTrigger value="register">注册新用户</TabsTrigger>
-                </TabsList>
-              )}
-              <TabsContent value="login" className="kr-tab-enter pt-2">
-                <FieldGroup>
-                  <Field>
-                    <FieldLabel htmlFor="login-user">用户名</FieldLabel>
-                    <Input
-                      id="login-user"
-                      name="username"
-                      autoComplete="username"
-                      spellCheck={false}
-                      autoCapitalize="none"
-                      autoCorrect="off"
-                      enterKeyHint="next"
-                      placeholder="输入用户名"
-                      value={username}
-                      onChange={(e) => setUsername(e.target.value)}
-                      required
-                    />
-                  </Field>
-                  <Field>
-                    <FieldLabel htmlFor="login-pwd">密码</FieldLabel>
-                    <InputGroup>
-                      <InputGroupInput
-                        id="login-pwd"
-                        name="password"
-                        type={showPassword ? 'text' : 'password'}
-                        autoComplete="current-password"
-                        enterKeyHint="done"
-                        placeholder="输入登录密码"
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        required
-                      />
-                      <InputGroupAddon align="inline-end">
-                        <InputGroupButton
-                          aria-label={showPassword ? '隐藏密码' : '显示密码'}
-                          onClick={() => setShowPassword((prev) => !prev)}
-                        >
-                          {showPassword ? <EyeOffIcon /> : <EyeIcon />}
-                        </InputGroupButton>
-                      </InputGroupAddon>
-                    </InputGroup>
-                  </Field>
-                </FieldGroup>
-              </TabsContent>
-              <TabsContent value="register" className="kr-tab-enter pt-2">
-                <FieldGroup>
-                  <Field>
-                    <FieldLabel htmlFor="reg-user">用户名</FieldLabel>
-                    <Input
-                      id="reg-user"
-                      name="username"
-                      autoComplete="username"
-                      spellCheck={false}
-                      autoCapitalize="none"
-                      autoCorrect="off"
-                      enterKeyHint="next"
-                      placeholder="至少 2 个字符"
-                      value={username}
-                      onChange={(e) => setUsername(e.target.value)}
-                      required
-                      minLength={2}
-                    />
-                  </Field>
-                  <Field>
-                    <FieldLabel htmlFor="reg-email">邮箱（可选）</FieldLabel>
-                    <Input
-                      id="reg-email"
-                      name="email"
-                      type="email"
-                      autoComplete="email"
-                      spellCheck={false}
-                      enterKeyHint="next"
-                      placeholder="name@example.com"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                    />
-                  </Field>
-                  <Field>
-                    <FieldLabel htmlFor="reg-pwd">密码</FieldLabel>
-                    <InputGroup>
-                      <InputGroupInput
-                        id="reg-pwd"
-                        name="new-password"
-                        type={showPassword ? 'text' : 'password'}
-                        autoComplete="new-password"
-                        enterKeyHint="done"
-                        placeholder="至少 6 位字符"
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        required
-                        minLength={6}
-                      />
-                      <InputGroupAddon align="inline-end">
-                        <InputGroupButton
-                          aria-label={showPassword ? '隐藏密码' : '显示密码'}
-                          onClick={() => setShowPassword((prev) => !prev)}
-                        >
-                          {showPassword ? <EyeOffIcon /> : <EyeIcon />}
-                        </InputGroupButton>
-                      </InputGroupAddon>
-                    </InputGroup>
-                    <div className="flex flex-col gap-1.5 pt-1">
-                      <Progress value={strength.value} className="h-1.5" />
-                      <FieldDescription>{strength.label}</FieldDescription>
-                    </div>
-                  </Field>
-                </FieldGroup>
-              </TabsContent>
-            </Tabs>
-          </CardContent>
-          <CardFooter className="pt-2">
-            <Button type="submit" className="w-full" disabled={busy}>
-              {busy && <Spinner data-icon="inline-start" />}
-              {mode === 'login' ? '登录控制台' : '创建账号并登录'}
+              {!isExit && busy && <Spinner data-icon="inline-start" />}
+              创建账号并登录
             </Button>
-          </CardFooter>
+          </SweepRow>
         </form>
-      </Card>
+
+        <SweepRow index={4} dirClass={dirClass}>
+          <p className="text-center text-sm text-muted-foreground">
+            已有账号？{' '}
+            <Link
+              to="/login"
+              tabIndex={tabIdx}
+              onClick={isExit ? (e) => e.preventDefault() : undefined}
+              className="font-medium text-foreground underline underline-offset-4 hover:text-primary"
+            >
+              返回登录
+            </Link>
+          </p>
+        </SweepRow>
+      </div>
+    )
+  }
+
+  const { exitClass, enterClass } = SWEEP_CLASSES[transition.direction]
+
+  return (
+    <AuthStage wallpapers={bootstrap?.auth_wallpapers} siteName={siteName}>
+      <div className="flex flex-col gap-6">
+        <div className="flex flex-col items-center text-center">
+          <AuthKineticHeading transition={transition} siteName={siteName} />
+        </div>
+
+        <SmoothHeightBox transitionKey={transition.activePanel}>
+          <div className={cn('relative', transition.exitingPanel && '-mx-2 overflow-hidden px-2')}>
+            {transition.exitingPanel && (
+              <div
+                key={`exit-${transition.transitionId}`}
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 top-0 select-none"
+              >
+                {renderPanel(transition.exitingPanel, {
+                  role: 'exit',
+                  dirClass: exitClass,
+                })}
+              </div>
+            )}
+
+            <div key={`enter-${transition.transitionId}`} className="relative">
+              {renderPanel(transition.activePanel, {
+                role: transition.exitingPanel ? 'enter' : 'idle',
+                dirClass: transition.exitingPanel ? enterClass : '',
+              })}
+            </div>
+          </div>
+        </SmoothHeightBox>
+      </div>
     </AuthStage>
   )
 }

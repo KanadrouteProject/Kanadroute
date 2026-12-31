@@ -27,12 +27,14 @@ Kanadroute/
 ├── web/                            # React 19 + Tailwind v4 + shadcn/ui 前端控制台
 │   ├── components.json             # shadcn/ui 配置（radix-nova / lucide / Tailwind v4）
 │   └── src/
-│       ├── components/ui/          # 官方 CLI 安装的 shadcn 组件与 AnimatedNumber
-│       ├── components/layout/      # AppSidebar / SidebarUserMenu / WallpaperSettingsSheet / TopBar / AuthStage / WallpaperBackdrop
+│       ├── components/ui/          # 官方 CLI 安装的 shadcn 组件与 AnimatedNumber（同步 neutral OKLCH 基准）
+│       ├── components/common/      # LoadingOverlay（四态数据加载覆盖层）
+│       ├── components/layout/      # AppSidebar / MobileBottomNav / TopBar / TopLoadingBar / SidebarUserMenu / SmoothPageHeight / SmoothHeightBox / AuthStage / WallpaperBackdrop / WallpaperSettingsSheet / TaskProgressCard
 │       ├── components/plugins/     # SchemaFormRenderer / PluginAuthWizard / PluginDetailSections
-│       ├── lib/                    # api.ts / format.ts / utils.ts / view-transition.ts
-│       ├── pages/                  # 登录、初始化、仪表盘与各业务/管理页面
-│       └── index.css               # OKLCH 双主题语义令牌、滚动条槽位与 View Transitions 样式
+│       ├── hooks/                  # use-hash-tab.ts（URL #hash 分页状态同步）
+│       ├── lib/                    # api.ts / nav.ts / format.ts / password.ts / page-loading.ts / utils.ts / view-transition.ts
+│       ├── pages/                  # 登录、初始化、仪表盘与各业务/管理页面（路由级 lazy + Suspense）
+│       └── index.css               # 官方 neutral OKLCH 双主题语义令牌、app-* 动效与滚动条槽位
 ├── tests/                          # 微内核与内置插件测试套件
 │   └── fixtures/my-provider/       # 内核测试用演示插件夹具（非正式模板）
 └── docs/                           # 文档中心（框架特性、开发指南、模板仓库、图标、示例插件）
@@ -88,16 +90,11 @@ uv run kanadroute plugin new my-provider
 uv run kanadroute plugin validate <plugin-dir>
 uv run kanadroute plugin pack <plugin-dir> -o dist/my-provider-1.0.0.zip
 
-# 4. 前端安装与生产构建（在 Kanadroute/web/ 下执行）
+# 4. 前端安装、类型检查、审计与生产构建（在 Kanadroute/web/ 下执行）
 pnpm install
+pnpm run typecheck
+pnpm run audit:ui
 pnpm run build
-
-# 5. shadcn/ui 静态规则审计（无输出且返回 0 视为通过）
-$root = 'web\src'
-$targets = Get-ChildItem -Path "$root\pages","$root\components\layout","$root\components\plugins" -Recurse -Filter *.tsx
-$patterns = 'space-x-','space-y-','text-emerald-','text-green-','text-red-','bg-blue-','bg-green-','bg-red-','bg-emerald-','dark:bg-'
-$hits = Select-String -Path $targets.FullName -Pattern $patterns
-if ($hits) { $hits | ForEach-Object { "$($_.Path):$($_.LineNumber): $($_.Line.Trim())" }; exit 1 } else { Write-Output 'SHADCN_AUDIT_CLEAN' }
 ```
 
 ---
@@ -115,7 +112,7 @@ if ($hits) { $hits | ForEach-Object { "$($_.Path):$($_.LineNumber): $($_.Line.Tr
 ### 3.2 Tailwind 与语义色铁律
 - **布局间距**：严禁使用 `space-x-*` / `space-y-*`，一律使用 `flex` + `gap-*`（纵向 `flex flex-col gap-*`）或 `grid gap-*`。
 - **尺寸与截断**：等宽高元素使用 `size-*`（如 `size-8`）；单行省略使用 `truncate`；条件拼接类名使用 `cn()`。
-- **严禁原生色与手写暗色覆盖**：业务 TSX 中禁止使用 `bg-blue-*`、`text-emerald-*`、`text-green-*`、`text-red-*`、`dark:bg-*` 等类，一律使用 [web/src/index.css](web/src/index.css) 定义的 OKLCH 语义令牌：`background`、`foreground`、`card`、`muted`、`muted-foreground`、`primary`、`secondary`、`accent`、`destructive`、`success`、`warning`、`info` 与认证舞台专用令牌 `stage` / `stage-foreground` / `stage-muted` / `stage-surface` / `stage-border`。
+- **严禁原生色与手写暗色覆盖**：业务 TSX 中禁止使用 `bg-blue-*`、`text-emerald-*`、`text-green-*`、`text-red-*`、`dark:bg-*` 等类，一律使用 [web/src/index.css](web/src/index.css) 定义的官方 `neutral` OKLCH 语义令牌：`background`、`foreground`、`card`、`muted`、`muted-foreground`、`primary`、`secondary`、`accent`、`destructive`、`success`、`warning`、`info`、`surface-selected`、`sidebar-active`、`loading-bar` 与认证舞台专用令牌 `stage` / `stage-foreground` / `stage-muted` / `stage-surface` / `stage-border`（动效/辅助类统一使用 `app-*` 前缀，禁止新增 `kr-*`）。
 - **数字排版**：KPI、金额、Token 数、时间戳、延迟与计数统一添加 `tabular-nums`。
 - **文案语言**：所有界面文案、按钮、状态徽标（如插件状态 `运行中` / `已停用` / `异常` / `未加载`）均使用清晰简明的中文。
 
@@ -134,14 +131,16 @@ if ($hits) { $hits | ForEach-Object { "$($_.Path):$($_.LineNumber): $($_.Line.Tr
   - 密码输入框提供显示/隐藏切换按钮，注册与初始化场景附带实时强度 `Progress` 指示器。
 
 ### 3.4 控制台布局、常驻滚动槽位与平滑动效
-- **用户栏位置与展开方向**：登录后用户菜单常驻左侧 `SidebarFooter`（[SidebarUserMenu.tsx](web/src/components/layout/SidebarUserMenu.tsx)），展开态显示头像、用户名、角色 `Badge` 与余额，折叠态居中保留头像并支持悬浮提示；左侧侧边栏展开态（及移动端）下用户菜单**向上展开**（`side="top"`、`align="start"`），仅在桌面折叠为图标轨时向右展开（`side="right"`、`align="end"`）。`TopBar`（[TopBar.tsx](web/src/components/layout/TopBar.tsx)）仅保留折叠按钮、面包屑、`快速跳转 ⌘K`、在线插件状态脉冲徽标与主题切换。
+- **导航集中化与双端壳层**：主导航与 `#hash` 子页面配置统一维护于 [web/src/lib/nav.ts](web/src/lib/nav.ts)（`NAV_GROUPS` / `MOBILE_NAV_CONFIG`），桌面端 `AppSidebar` 支持折叠态 `DropdownMenu` 与展开态 `Collapsible` 子菜单；移动端（`< md`）由 [MobileBottomNav.tsx](web/src/components/layout/MobileBottomNav.tsx) 提供扁平磨砂液态玻璃胶囊底栏与可下拉关闭抽屉。`/logs` 与 `/admin/system` 通过 `useHashTab` 同步 URL `#hash`。`TopBar`（[TopBar.tsx](web/src/components/layout/TopBar.tsx)）仅保留折叠按钮（桌面）、面包屑（含可选二级 `#hash` 标题）、`快速跳转 ⌘K` 与 `ThemeToggle`。
+- **用户栏位置与展开方向**：登录后用户菜单常驻左侧 `SidebarFooter`（及移动抽屉底部，见 [SidebarUserMenu.tsx](web/src/components/layout/SidebarUserMenu.tsx)），展开态显示头像、用户名、角色 `Badge` 与余额，折叠态居中保留头像并支持悬浮提示；展开态下用户菜单**向上展开**（`side="top"`、`align="start"`），仅在桌面折叠为图标轨时向右展开（`side="right"`、`align="end"`）。
+- **顶部进度条、加载覆盖层与任务通知**：`apiFetch` 自动驱动 [TopLoadingBar.tsx](web/src/components/layout/TopLoadingBar.tsx)（支持 `skipLoadingBar: true`）；数据列表与表格加载使用 [LoadingOverlay.tsx](web/src/components/common/LoadingOverlay.tsx) 四态模式，搭配 `SmoothPageHeight` / `SmoothHeightBox` 避免高度跳变；长任务进度（[TaskProgressCard.tsx](web/src/components/layout/TaskProgressCard.tsx)）统一通过 Sonner `toast.custom()` 展示并在完成后自动消退。
 - **侧边栏分组列表与用户/分组配置**：管理员侧边栏独立展示「分组列表」`SidebarGroup`（支持 `+` 按钮直接新建分组并跳转 `/admin/groups/:groupId`），点击任意分组即可进入专属的模型分配页面，按白名单开关添加/移除热载入模型并实时刷新侧边栏计数徽标；`allowed_models: null` 表示放行全部模型，`[]` 表示白名单模式且暂不允许任何模型。`/admin/users` 专注「用户管理」与兑换码，支持对**新建及已有用户**进行详细配置（邮箱、角色、启停状态、所属分组、余额增减/直接设定与流水备注、重置密码、删除确认）。
 - **API 令牌全生命周期与分组绑定**：`GET /api/tokens/options` 按角色返回可选分组（管理员可选全部分组与归属用户，普通用户仅可继承或选择自身所属分组以防越权）、热载入模型与可选用户；`PATCH /api/tokens/{id}` 基于 `model_fields_set` 支持显式清空额度/RPM/有效期/模型白名单及切回「跟随所属用户分组」，并支持 `POST /api/tokens/{id}/rotate` 密钥轮换与审计记录。
-- **认证页舞台**：登录（[Login.tsx](web/src/pages/Login.tsx)）与首次初始化（[SetupRoot.tsx](web/src/pages/SetupRoot.tsx)）统一复用 [AuthStage.tsx](web/src/components/layout/AuthStage.tsx) + [WallpaperBackdrop.tsx](web/src/components/layout/WallpaperBackdrop.tsx)：
-  - 采用**全幅无黑边壁纸**，严禁叠加不透明侧栏或暗色边缘渐变遮罩；产品标题置于登录/初始化卡片头部内，不悬浮遮挡壁纸左上角。
-  - 渐深高斯模糊必须通过**多层同源缓存 `<img>` 的内联 `filter: blur(...)` + `maskImage` / `WebkitMaskImage`** 实现（桌面端从左到右渐深，手机端从外向里径向渐深，默认 `24px`，范围 `0–48px`），**严禁**依赖易被 Tailwind v4 / LightningCSS 剥离或出现 Chromium 合成失效的 `backdrop-filter + mask-image`。
+- **认证页舞台**：登录/注册（[Login.tsx](web/src/pages/Login.tsx)，共享 `/login` 与 `/register` 路由并带双层横扫切换与 `AuthKineticHeading`）与首次初始化（[SetupRoot.tsx](web/src/pages/SetupRoot.tsx)）统一复用无边框 [AuthStage.tsx](web/src/components/layout/AuthStage.tsx) + [WallpaperBackdrop.tsx](web/src/components/layout/WallpaperBackdrop.tsx)：
+  - 桌面端（`>= 1024px`）采用左侧 `64%` 壁纸 + 右侧 `app-auth-veil` 融色过渡与顶部锚定无边框表单列；移动端使用纯色 `bg-background`。
+  - 渐深高斯模糊必须通过**多层同源缓存 `<img>` 的内联 `filter: blur(...)` + `maskImage` / `WebkitMaskImage`** 实现（`28%..94%` 渐深，默认 `6px`，范围 `0–48px`），**严禁**依赖易被 Tailwind v4 / LightningCSS 剥离或出现 Chromium 合成失效的 `backdrop-filter + mask-image`。
   - 认证页通过 `data-auth-stage` 配合 `html:has([data-auth-stage]) { scrollbar-gutter: auto; }` 取消常驻滚动条槽位，进入控制台后自动恢复 `scrollbar-gutter: stable`。
-  - 默认壁纸位于 `web/public/wallpapers/default-auth.jpg`；管理员可在侧边栏 [WallpaperSettingsSheet.tsx](web/src/components/layout/WallpaperSettingsSheet.tsx) 中上传图片、添加外链、调整排序/轮换、切换桌面/手机模糊预览与模糊强度。多图自动轮换提供键盘可达的暂停/继续按钮（不设 `aria-pressed`，遵循 WCAG 2.2.2）。
+  - 默认壁纸位于 `web/public/wallpapers/default-auth.jpg`；管理员可在系统设置「登录壁纸」分页（[WallpaperSettingsSheet.tsx](web/src/components/layout/WallpaperSettingsSheet.tsx)）中上传图片、添加外链、调整排序/轮换与模糊强度。多图自动轮换在主题过渡期间自动暂停，并提供键盘可达的暂停/继续按钮（不设 `aria-pressed`，遵循 WCAG 2.2.2）。
 - **插件行为日志规范**：微内核通过 `PluginLog` 数据表与 `PluginLogStore`（[plugin_logs.py](src/kanadroute/kernel/plugin_logs.py)）自动记录并脱敏各插件的生命周期（加载/启用/停用/重载/上传/回滚/卸载）、配置更新（仅记录变更键名）、定时任务、账号动作、批量任务、授权导入、重登锁定与告警事件；管理接口为 `GET /api/plugins/logs` 与 `GET /api/plugins/{plugin_id}/logs`。前端在「日志中心 → 插件行为日志」按插件分组统计展示，并在「插件中心」每张插件卡片提供独立的右侧行为日志 `Sheet`。
 - **常驻无挤压滚动条槽位**（定义于 [web/src/index.css](web/src/index.css)）：
   - `html` 设置 `bg-background`、`overflow-y: auto`、`scrollbar-gutter: stable`、`scrollbar-width: thin`、`scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track)`（轨道 `transparent`），实现**短页隐条、长页显条、跨页切换 0px 挤压**，并随 `color-scheme: light / dark` 与背景无缝融合。

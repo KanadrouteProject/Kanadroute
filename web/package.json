@@ -7,7 +7,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "typecheck": "tsc -b",
+    "audit:ui": "node scripts/audit-shadcn.mjs"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.1",
